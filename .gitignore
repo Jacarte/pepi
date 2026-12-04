@@ -77,3 +77,4 @@ litellm*
 evals_cache/
 
 worktrees/
+fabric/
