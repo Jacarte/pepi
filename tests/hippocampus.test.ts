@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -368,6 +370,78 @@ test("a completely received invalid JSON receipt still holds the write and pause
   const result = await outbox.deliver(entry.captureId);
   assert.equal(result?.state, "held"); assert.equal(result?.reason, "missing_or_invalid_write_receipt");
   assert.equal(outbox.paused(entry.destination), true);
+});
+
+test("outbox status reads captures linearly within each call", (t) => {
+  const directory = temporary(t), outbox = new Outbox(directory);
+  for (const size of [8, 16]) {
+    while (readdirSync(directory).length < size) outbox.enqueue(capture());
+    let reads = 0, listings = 0;
+    const read = fs.readFileSync, list = fs.readdirSync;
+    const readMock = t.mock.method(fs, "readFileSync", (...args: any[]) => {
+      reads++; return (read as any)(...args);
+    });
+    const listMock = t.mock.method(fs, "readdirSync", (...args: any[]) => {
+      listings++; return (list as any)(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal(outbox.status().length, size);
+      assert.equal(reads, size, "one capture read per entry, not a destination scan per entry");
+      assert.equal(listings, 1, "one directory snapshot per status call");
+    } finally {
+      readMock.mock.restore(); listMock.mock.restore(); syncBuiltinESMExports();
+    }
+  }
+});
+
+test("outbox status snapshots canonical pauses without hiding malformed entries or locks", (t) => {
+  const directory = temporary(t), outbox = new Outbox(directory);
+  const add = (destination: string, changes: Record<string, unknown> = {}) => {
+    const entry = { ...capture(), destination };
+    outbox.enqueue(entry);
+    const file = join(directory, `${entry.captureId}.json`);
+    const stored = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...stored, ...changes }));
+    return { entry, file, stored };
+  };
+  const blocker = add("https://EXAMPLE.org:443/memories/", { state: "failed", reason: "missing_or_invalid_write_receipt" });
+  const pending = add("https://example.org/memories");
+  const held = add(pending.entry.destination, { state: "held", reason: "capture_unknown" });
+  const locked = add(pending.entry.destination);
+  const lockFile = `${locked.file}.lock`;
+  const lockBytes = JSON.stringify({ pid: process.pid, instanceId: "previous-instance", token: "stale-token" });
+  writeFileSync(lockFile, lockBytes);
+  const invalid = add("https://other.example/memories", { body: "invalid JSON", reason: "missing_or_invalid_write_receipt" });
+  const other = add(invalid.entry.destination);
+  const malformed = add(other.entry.destination);
+  writeFileSync(malformed.file, "incomplete JSON");
+  const status = outbox.status();
+  assert.deepEqual(status.map((item) => item.captureId), status.map((item) => item.captureId).sort());
+  const byId = new Map(status.map((item) => [item.captureId, item]));
+  assert.equal(byId.get(pending.entry.captureId)?.reason, "destination_paused_incompatible_contract");
+  assert.equal(byId.get(pending.entry.captureId)?.automaticRetry, false);
+  assert.equal(byId.get(blocker.entry.captureId)?.reason, "missing_or_invalid_write_receipt");
+  assert.equal(byId.get(held.entry.captureId)?.reason, "capture_unknown");
+  assert.equal(byId.get(held.entry.captureId)?.automaticRetry, false);
+  assert.equal(byId.get(locked.entry.captureId)?.state, "held");
+  assert.match(byId.get(locked.entry.captureId)!.reason, /previous or unrecognized process instance/);
+  assert.equal(byId.get(locked.entry.captureId)?.lockFile, lockFile);
+  assert.equal(byId.get(locked.entry.captureId)?.automaticRetry, false);
+  for (const corrupt of [invalid, malformed]) {
+    assert.equal(byId.get(corrupt.entry.captureId)?.reason, "Invalid outbox entry; inspect local file");
+    assert.equal(byId.get(corrupt.entry.captureId)?.state, "held");
+    assert.equal(byId.get(corrupt.entry.captureId)?.automaticRetry, false);
+  }
+  assert.equal(byId.get(other.entry.captureId)?.automaticRetry, true, "invalid captures never pause a destination");
+  assert.equal(readFileSync(lockFile, "utf8"), lockBytes, "status only observes locks");
+  writeFileSync(blocker.file, JSON.stringify({ ...blocker.stored, state: "held", reason: "contract_verified_capture_unresolved" }));
+  unlinkSync(lockFile);
+  const refreshed = outbox.status();
+  for (const entry of [pending, locked]) {
+    assert.equal(refreshed.find((item) => item.captureId === entry.entry.captureId)?.automaticRetry, true,
+      "the next call observes external pause and lock changes");
+  }
 });
 
 test("only explicit matching saved/skipped receipts acknowledge a write", async (t) => {

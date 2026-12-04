@@ -147,13 +147,22 @@ export class Outbox {
     return value;
   }
   status() {
-    return this.files().map((file) => {
+    // Keep pause membership consistent within this call, never cached across writers.
+    const blockedDestinations = new Set<string>();
+    const snapshot = this.files().map((file) => {
       try {
         const entry = this.read(file);
+        if (entry.reason === "missing_or_invalid_write_receipt") blockedDestinations.add(canonicalDestination(entry.destination));
+        return { file, entry };
+      } catch { return { file, entry: undefined }; }
+    });
+    return snapshot.map(({ file, entry }) => {
+      try {
+        if (!entry) throw new Error("Invalid outbox entry");
         const lockFile = join(this.directory, `${file}.lock`);
         const observedLock = observeLock(lockFile, entry.timeoutMs);
         const blocked = observedLock?.held;
-        const paused = this.paused(entry.destination);
+        const paused = blockedDestinations.has(canonicalDestination(entry.destination));
         return { captureId: entry.captureId, state: blocked ? "held" : entry.state, attempts: entry.attempts,
           reason: observedLock?.reason ?? (paused && entry.state === "pending" ? "destination_paused_incompatible_contract" : entry.reason),
           lockFile: blocked ? lockFile : undefined,
