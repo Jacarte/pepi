@@ -395,6 +395,91 @@ test("outbox status reads captures linearly within each call", (t) => {
   }
 });
 
+test("outbox drain skips ineligible retries without repeated destination scans", async (t) => {
+  const directory = temporary(t);
+  let calls = 0;
+  const outbox = new Outbox(directory, async () => { calls++; throw new Error("unexpected send"); }, () => 1_000);
+  const originals = new Map<string, string>();
+  for (const size of [8, 16]) {
+    while (originals.size < size) {
+      const entry = capture(); outbox.enqueue(entry);
+      const file = join(directory, `${entry.captureId}.json`);
+      const stored = JSON.parse(readFileSync(file, "utf8"));
+      const bytes = JSON.stringify({ ...stored, attempts: originals.size % 2 ? 5 : 1,
+        nextAttempt: originals.size % 2 ? 0 : 100_000 });
+      writeFileSync(file, bytes); originals.set(file, bytes);
+    }
+    let reads = 0, listings = 0;
+    const read = fs.readFileSync, list = fs.readdirSync;
+    const readMock = t.mock.method(fs, "readFileSync", (...args: any[]) => {
+      if (String(args[0]).endsWith(".json")) reads++;
+      return (read as any)(...args);
+    });
+    const listMock = t.mock.method(fs, "readdirSync", (...args: any[]) => {
+      listings++; return (list as any)(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.deepEqual(await outbox.drain(), []);
+      assert.equal(reads, 2 * size, "one candidate read and one locked recheck per capture");
+      assert.equal(listings, 1, "ineligible retries never scan destination blockers");
+      assert.equal(calls, 0);
+    } finally {
+      readMock.mock.restore(); listMock.mock.restore(); syncBuiltinESMExports();
+    }
+    assert.deepEqual(readdirSync(directory).sort(), [...originals.keys()].map((file) => file.split("/").at(-1)!).sort(),
+      "all entry locks are released");
+    for (const [file, bytes] of originals) assert.equal(readFileSync(file, "utf8"), bytes);
+  }
+});
+
+test("outbox drain counts eligible deliveries, while forced retries still observe fresh canonical pauses", async (t) => {
+  const directory = temporary(t), sent: string[] = [];
+  const outbox = new Outbox(directory, async (_url, init) => {
+    const id = JSON.parse(String(init?.body)).capture_id; sent.push(id);
+    return Response.json({ capture_id: id, write_status: "saved" });
+  }, () => 1_000);
+  const entries = Array.from({ length: 4 }, () => capture()).sort((a, b) => a.captureId.localeCompare(b.captureId));
+  for (const [index, entry] of entries.entries()) {
+    outbox.enqueue(entry);
+    const file = join(directory, `${entry.captureId}.json`), stored = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...stored, nextAttempt: index < 2 ? 100_000 : 0, attempts: index === 1 ? 5 : 0 }));
+  }
+  assert.deepEqual((await outbox.drain(false, 1)).map((item) => item.captureId), [entries[2].captureId]);
+  assert.deepEqual(sent, [entries[2].captureId], "skipped candidates do not consume the delivery limit");
+  const blocker = { ...capture(), destination: "http://127.0.0.1:1/memories/" };
+  // Another writer adds a canonical-equivalent blocker after the earlier successful scan.
+  const writer = new Outbox(directory); writer.enqueue(blocker);
+  const file = join(directory, `${blocker.captureId}.json`), stored = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...stored, state: "held", reason: "missing_or_invalid_write_receipt" }));
+  assert.deepEqual(await outbox.drain(true), []);
+  assert.equal(await outbox.deliver(blocker.captureId, true), undefined, "force cannot resend a held capture");
+  assert.equal(sent.length, 1, "force cannot bypass a newly created destination pause");
+  writeFileSync(file, JSON.stringify({ ...stored, state: "held", reason: "contract_verified_capture_unresolved" }));
+  assert.equal((await outbox.drain(true)).length, 3, "force bypasses backoff and exhausted automatic attempts after pause recovery");
+  assert.equal(sent.length, 4);
+  assert.equal(await outbox.deliver(blocker.captureId, true), undefined, "force still cannot resend a non-pending capture after recovery");
+  assert.equal(readdirSync(directory).length, 1, "only the held blocker remains; all locks are released");
+});
+
+test("outbox drain rechecks retry eligibility under the entry lock", async (t) => {
+  const directory = temporary(t), entry = capture(); let calls = 0;
+  const outbox = new Outbox(directory, async () => { calls++; throw new Error("unexpected send"); }, () => 1_000);
+  outbox.enqueue(entry);
+  const file = join(directory, `${entry.captureId}.json`), stored = JSON.parse(readFileSync(file, "utf8"));
+  const open = fs.openSync;
+  const openMock = t.mock.method(fs, "openSync", (...args: any[]) => {
+    if (args[0] === `${file}.lock`) writeFileSync(file, JSON.stringify({ ...stored, nextAttempt: 100_000 }));
+    return (open as any)(...args);
+  });
+  syncBuiltinESMExports();
+  try { assert.deepEqual(await outbox.drain(), []); }
+  finally { openMock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(calls, 0, "the earlier eligible candidate snapshot is not trusted");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).nextAttempt, 100_000);
+  assert.deepEqual(readdirSync(directory), [`${entry.captureId}.json`]);
+});
+
 test("outbox status snapshots canonical pauses without hiding malformed entries or locks", (t) => {
   const directory = temporary(t), outbox = new Outbox(directory);
   const add = (destination: string, changes: Record<string, unknown> = {}) => {

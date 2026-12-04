@@ -216,8 +216,8 @@ export class Outbox {
       let entry: Entry;
       try { entry = this.read(`${captureId}.json`); }
       catch { return { captureId, state: "held", reason: "Invalid outbox entry; inspect local file" }; }
-      if (this.paused(entry.destination)) return;
       if (entry.state !== "pending" || (!force && (entry.nextAttempt > this.now() || entry.attempts >= MAX_AUTO_ATTEMPTS))) return;
+      if (this.paused(entry.destination)) return;
       let state: WriteState = "pending", reason = "transport_failure";
       try {
         const response = await this.fetcher(entry.destination, { method: "POST", body: entry.body,
