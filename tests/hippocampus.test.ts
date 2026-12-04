@@ -224,6 +224,53 @@ test("evidence retains final work, tool outcomes and dates; excludes recall, ima
   assert.equal(redact('Authorization: Bearer abcdefghijk\n{"password":"secret123"}').includes("secret123"), false);
 });
 
+test("evidence eviction drops successful tool output before the first request, errors and assistant outcomes", () => {
+  const evidence = new Evidence();
+  evidence.add([message("user", "Fix parser")]);
+  evidence.add([message("toolResult", "EADDRINUSE: port 8000 busy", { toolName: "bash", toolCallId: "failed", isError: true })]);
+  evidence.add([message("assistant", "Root cause: stale server process")]);
+  for (let i = 0; i < 12; i++) evidence.add([message("toolResult", `log-${i} ${"y".repeat(4000)}`, { toolName: "bash", toolCallId: `ok-${i}` })]);
+  evidence.add([message("assistant", "Parser fixed, tests pass")]);
+  const output = evidence.render(observedAt)!;
+  for (const kept of ["Fix parser", "EADDRINUSE", "Root cause: stale server process", "log-11 ", "Parser fixed, tests pass"]) assert.ok(output.text.includes(kept), kept);
+  assert.equal(output.text.includes("log-0 "), false, "oldest successful tool output is evicted first");
+  assert.match(output.text, /Some intermediate evidence omitted/);
+  assert.ok(output.refs.includes("failed"));
+  assert.ok(output.text.length < 27_000);
+});
+
+test("evidence eviction order is successful tool output, then user text, then errors, then assistant text", () => {
+  const padded = (marker: string) => `${marker} ${"x".repeat(4000 - marker.length - 1)}`;
+  const evidence = new Evidence();
+  evidence.add([message("user", padded("U-first"))]);
+  evidence.add([message("user", padded("U-later"))]);
+  evidence.add([message("toolResult", padded("E-err"), { toolName: "bash", toolCallId: "err", isError: true })]);
+  evidence.add([message("assistant", padded("A-one"))]);
+  evidence.add([message("assistant", padded("A-two"))]);
+  evidence.add([message("user", padded("U-newer"))]);
+  const steps: [string, string][] = [
+    ["A-three", "U-later"], ["A-four", "U-newer"], ["A-five", "E-err"], ["A-six", "A-one"],
+  ];
+  for (const [added, expectedEvicted] of steps) {
+    evidence.add([message("assistant", padded(added))]);
+    const text = evidence.render(observedAt)!.text;
+    assert.equal(text.includes(`${expectedEvicted} `), false, `${expectedEvicted} evicted after ${added}`);
+    assert.ok(text.includes("U-first "), "first user message is never evicted");
+  }
+});
+
+test("recallQuery keeps endpoint names, dates and slash word lists", () => {
+  assert.equal(recallQuery("Why does /retrieve return nothing for the project scope?"), "Why does /retrieve return nothing for the project scope?");
+  assert.equal(recallQuery("On 12/04/2026 the yes/no/maybe flag broke recall"), "On 12/04/2026 the yes/no/maybe flag broke recall");
+});
+
+test("recallQuery keeps prose lines that start with at", () => {
+  assert.equal(
+    recallQuery("Line one about decay\nat the standup we agreed to ship at 10:30\nand fix it"),
+    "Line one about decay at the standup we agreed to ship at 10:30 and fix it",
+  );
+});
+
 test("capture waits through multiple runs/continuations and includes final tool evidence", async (t) => {
   const h = await harness(t);
   await h.emit("agent_start");
@@ -637,6 +684,13 @@ test("recallQuery drops the task label and caps long task briefs at a word bound
   assert.equal(recallQuery("Task:"), "Task:", "falls back to the raw prompt when the label is all that is left");
 });
 
+test("recallQuery drops code, stack frames, URLs and paths from task briefs", () => {
+  const prompt = "Task: Fix the decay bug in /Users/me/DEV/hippocampus/server/retrieval_service.py\n```ts\nconst x = 1;\n```\n    at parse (/repo/src/parse.ts:12:5)\nhttps://github.com/x/y/pull/13\nThe   half-life   is   wrong.";
+  assert.equal(recallQuery(prompt), "Fix the decay bug in The half-life is wrong.");
+  assert.equal(recallQuery("at the start of the day, check src/lib/decay.ts and/or the cap"), "at the start of the day, check and/or the cap");
+  assert.equal(recallQuery("Task: ```only code```"), "Task: ```only code```", "falls back to the raw prompt when only noise is left");
+});
+
 test("first prompt asks the parent to save a project overview once, only when none exists", async (t) => {
   const bodies: any[] = [];
   const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false },
@@ -669,7 +723,7 @@ test("add with kind overview stores a long-lived stable-fact and rejects unknown
   assert.equal(body.infer, false);
   assert.equal(body.metadata.capture_kind, "overview");
   assert.equal(body.metadata.type, "stable-fact");
-  assert.equal(body.metadata.decay_half_life_days, 180);
+  assert.equal(body.metadata.decay_half_life_days, 30);
 });
 
 test("read-only entry blocks all writes and never drains an existing outbox", async (t) => {

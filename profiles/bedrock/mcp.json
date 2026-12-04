@@ -83,6 +83,9 @@
         "serve",
         "--mcp"
       ]
+    },
+    "chetter-staging": {
+      "url": "{env:CHETTER_URL}"
     }
   }
 }
