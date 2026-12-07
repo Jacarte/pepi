@@ -273,7 +273,7 @@ and persistent memory across sessions.
 
 Off limits — never crawl, search, or read:
 
-- `chats/` — opencode/pi conversation transcripts. Not a memory source.
+- `chats/` — opencode/pi conversation transcripts, auto-written by the chat-vault extension. Never crawl, search, or read it by default and never use it as a memory source; read it only when the user explicitly asks.
 - `Javier(me) notes/` — personal. Never access.
 
 Resolve `<project>`:
