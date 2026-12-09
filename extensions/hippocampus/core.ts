@@ -15,11 +15,30 @@ export interface Config {
   recallEveryNTurns: number;
   recallLegacyCwd: boolean;
   legacyUserIds: string[];
+  /** Prompts matching these are not recalled or captured. Built-in defaults plus settings.hippocampus.recallExclude. */
+  recallExclude: RegExp[];
+  /** Configured recallExclude entries that were ignored (invalid regex, over-long, or beyond the cap). */
+  recallExcludeInvalid: number;
 }
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const boundedInteger = (value: unknown, fallback: number, min: number, max: number) =>
   typeof value === "number" && Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback;
+/** pi-subagents wake text is injected as a user prompt; it is not a question the user asked. */
+const DEFAULT_RECALL_EXCLUDE = ["^Inspect subagent updates above\\."];
+const RECALL_EXCLUDE_LIMIT = 20;
+const RECALL_EXCLUDE_LENGTH = 200;
+
+function compileRecallExclude(source: string): RegExp | undefined {
+  if (source.length > RECALL_EXCLUDE_LENGTH) return undefined;
+  try { return new RegExp(source, "i"); } catch { return undefined; }
+}
+
+/** True when the trimmed prompt matches an exclusion. Patterns are unanchored unless written with ^. */
+export function recallExcluded(patterns: RegExp[], prompt: string): boolean {
+  const text = prompt.trim().slice(0, 4000);
+  return patterns.some((pattern) => pattern.test(text));
+}
 
 export function readConfig(agentDir: string): Config {
   let settings: any;
@@ -39,6 +58,15 @@ export function readConfig(agentDir: string): Config {
   const legacyUserIds = Array.isArray(raw.legacyUserIds)
     ? [...new Set<string>(raw.legacyUserIds.filter((id: unknown) => typeof id === "string" && id.trim() && id !== userId))].slice(0, 10)
     : [];
+  const userExclude = Array.isArray(raw.recallExclude)
+    ? [...new Set<string>(raw.recallExclude.filter((pattern: unknown) => typeof pattern === "string" && pattern.trim()))].slice(0, RECALL_EXCLUDE_LIMIT)
+    : [];
+  const recallExclude: RegExp[] = [];
+  let recallExcludeInvalid = 0;
+  for (const source of new Set([...DEFAULT_RECALL_EXCLUDE, ...userExclude])) {
+    const compiled = compileRecallExclude(source);
+    if (compiled) recallExclude.push(compiled); else recallExcludeInvalid++;
+  }
   return {
     enabled, baseUrl, userId,
     projectId: typeof raw.projectId === "string" && raw.projectId.trim() ? raw.projectId.trim() : undefined,
@@ -46,7 +74,7 @@ export function readConfig(agentDir: string): Config {
     requestTimeoutMs: boundedInteger(raw.requestTimeoutMs, 10_000, 100, 30_000),
     recallLimit: boundedInteger(raw.recallLimit, 5, 1, 20),
     recallEveryNTurns: boundedInteger(raw.recallEveryNTurns, 3, 1, 50),
-    recallLegacyCwd: raw.recallLegacyCwd !== false, legacyUserIds,
+    recallLegacyCwd: raw.recallLegacyCwd !== false, legacyUserIds, recallExclude, recallExcludeInvalid,
   };
 }
 
@@ -115,7 +143,7 @@ export function redact(text: string): string {
     .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[REDACTED]@");
 }
 
-function textContent(value: unknown): string {
+export function textContent(value: unknown): string {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
   return value.filter((part) => part?.type === "text" && typeof part.text === "string")

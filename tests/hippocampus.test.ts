@@ -21,7 +21,7 @@ function temporary(t: any) {
 }
 function config(baseUrl = "http://127.0.0.1:1"): Config {
   return { enabled: true, baseUrl, userId: "test-user", projectId: "tests", autoCapture: true,
-    autoRecall: false, requestTimeoutMs: 1000, recallLimit: 5, recallEveryNTurns: 1, recallLegacyCwd: false, legacyUserIds: [] };
+    autoRecall: false, requestTimeoutMs: 1000, recallLimit: 5, recallEveryNTurns: 1, recallLegacyCwd: false, legacyUserIds: [], recallExclude: [], recallExcludeInvalid: 0 };
 }
 const observedAt = "2026-01-02T03:04:05.000Z";
 function capture(baseUrl = "http://127.0.0.1:1") {
@@ -1106,4 +1106,100 @@ test("skipped memories are reported as counts in the recall message, renderer an
   assert.match(rendered, /⊘ skipped 1: 0 duplicate, 1 same-session/);
   assert.equal(await h.emit("before_agent_start", { prompt: "please check the second turn", messageType: "user" }), undefined);
   assert.equal(h.statuses.at(-1), "memory: 3 skipped (duplicate, same-session, duplicate)");
+});
+
+const wakeText = "Inspect subagent updates above. Answer pending supervisor requests and continue when ready.";
+// Recall requests only; overview probes carry capture_kind and are not recall.
+const recallRequests = (calls: any[]) => calls.filter((body) => !body.filters?.capture_kind).length;
+
+test("pi-subagents wake text is excluded from recall by default", async (t) => {
+  const state = { rows: [{ id: "m1", memory: "first fact" }] }, calls: any[] = [];
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false }, fetcher: recallFetcher(state, calls) });
+  assert.equal(await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" }), undefined);
+  assert.equal(recallRequests(calls), 0, "no /retrieve for wake text");
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt: "please check the parser now", messageType: "user" })), ["m1"]);
+});
+
+test("a real prompt that only mentions subagent updates mid-sentence still recalls", async (t) => {
+  const state = { rows: [{ id: "m1", memory: "first fact" }] }, calls: any[] = [];
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false }, fetcher: recallFetcher(state, calls) });
+  const prompt = "Please summarize what the Inspect subagent updates above said about the parser.";
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt, messageType: "user" })), ["m1"]);
+  assert.equal(recallRequests(calls), 1);
+});
+
+test("user recallExclude patterns add to the default, match case-insensitively, and leave other prompts recalled", async (t) => {
+  const state = { rows: [{ id: "m1", memory: "first fact" }] }, calls: any[] = [];
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false, recallExclude: ["heartbeat ping"] }, fetcher: recallFetcher(state, calls) });
+  assert.equal(await h.emit("before_agent_start", { prompt: "Heartbeat PING: check the queue now", messageType: "user" }), undefined);
+  assert.equal(await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" }), undefined);
+  assert.equal(recallRequests(calls), 0);
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt: "please check the parser now", messageType: "user" })), ["m1"]);
+  assert.equal(h.statuses.some((value: string) => value.includes("recallExclude")), false, "valid patterns show no warning");
+});
+
+test("invalid recallExclude patterns are ignored with one warning while valid patterns still exclude", async (t) => {
+  const state = { rows: [{ id: "m1", memory: "first fact" }] }, calls: any[] = [];
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false, recallExclude: ["(unclosed", "heartbeat ping", "x".repeat(201)] },
+    fetcher: recallFetcher(state, calls) });
+  assert.deepEqual(h.statuses.filter((value: string) => value.includes("recallExclude")), ["memory: invalid recallExclude pattern ignored"]);
+  assert.equal(await h.emit("before_agent_start", { prompt: "Heartbeat ping now", messageType: "user" }), undefined);
+  assert.equal(recallRequests(calls), 0);
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt: "please check the parser now", messageType: "user" })), ["m1"]);
+});
+
+test("readConfig keeps string patterns only, dedupes them, caps user patterns at 20 and reports ignored entries", (t) => {
+  const directory = temporary(t);
+  const user = [42, null, "   ", "^Ping\\b", "^Ping\\b", ...Array.from({ length: 22 }, (_, index) => `marker ${index}`)];
+  writeFileSync(join(directory, "settings.json"), JSON.stringify({ hippocampus: { enabled: false, recallExclude: user } }));
+  const settings = readConfig(directory);
+  assert.equal(settings.recallExclude.length, 1 + 20, "default plus 20 user patterns (23 unique entries, capped)");
+  assert.equal(settings.recallExcludeInvalid, 0);
+  assert.equal(settings.recallExclude[0].source, "^Inspect subagent updates above\\.");
+  assert.equal(settings.recallExclude[0].flags, "i");
+  writeFileSync(join(directory, "settings.json"), JSON.stringify({ hippocampus: { enabled: false, recallExclude: ["(", "ok"] } }));
+  assert.equal(readConfig(directory).recallExcludeInvalid, 1);
+});
+
+test("excluded prompts do not advance the recall cadence, and a resumed branch skips them too", async (t) => {
+  const state = { rows: [{ id: "m1", memory: "first fact" }] }, calls: any[] = [];
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false, recallEveryNTurns: 3 }, fetcher: recallFetcher(state, calls) });
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt: "please check the parser one", messageType: "user" })), ["m1"]);
+  state.rows = [...state.rows, { id: "m2", memory: "second fact" }];
+  const beforeWake = recallRequests(calls);
+  await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" });
+  await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" });
+  assert.equal(recallRequests(calls), beforeWake, "wake turns make no recall request");
+  assert.equal(await h.emit("before_agent_start", { prompt: "please check the parser two", messageType: "user" }), undefined, "turn 2");
+  assert.equal(await h.emit("before_agent_start", { prompt: "please check the parser three", messageType: "user" }), undefined, "turn 3");
+  assert.deepEqual(recallIds(await h.emit("before_agent_start", { prompt: "please check the parser four", messageType: "user" })), ["m2"], "turn 4 recalls");
+
+  // Resume: the branch holds the same user prompts, wake texts included. Turn 5 must match the in-memory count.
+  const branch = [userEntry("u1"), userEntry("u2"), userEntry("u3"), userEntry("u4"), { role: "user", content: wakeText }, { role: "user", content: [{ type: "text", text: wakeText }] }];
+  const resumed = await harness(t, { branch, config: { autoRecall: true, recallLegacyCwd: false, recallEveryNTurns: 3 }, fetcher: recallFetcher(state) });
+  assert.equal(await resumed.emit("before_agent_start", { prompt: "please check the parser five", messageType: "user" }), undefined, "turn 5 is not a recall turn");
+  assert.equal(await resumed.emit("before_agent_start", { prompt: "please check the parser six", messageType: "user" }), undefined, "turn 6 is not a recall turn");
+});
+
+test("a wake turn is not captured and the next real turn is captured without the wake text", async (t) => {
+  const h = await harness(t);
+  await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" });
+  await complete(h, [message("user", wakeText), message("assistant", "Supervisor requests answered")]);
+  assert.equal(h.backend.requests.length, 0, "wake turn sends nothing");
+  await h.emit("before_agent_start", { prompt: "Fix the parser crash in the lexer", messageType: "user" });
+  await complete(h, [message("user", "Fix the parser crash in the lexer"), message("assistant", "Lexer crash fixed and tests pass")]);
+  assert.equal(h.backend.requests.length, 1);
+  const payload = JSON.parse(h.backend.requests[0].body);
+  assert.match(payload.messages[0].content, /Lexer crash fixed/);
+  assert.doesNotMatch(payload.messages[0].content, /Inspect subagent updates|Supervisor requests answered/);
+});
+
+test("a wake turn that ends without settling does not leak its exclusion into the next real turn", async (t) => {
+  const h = await harness(t);
+  await h.emit("before_agent_start", { prompt: wakeText, messageType: "user" });
+  await h.emit("agent_start"); await h.emit("agent_end", { messages: [message("user", wakeText)] });
+  await h.emit("before_agent_start", { prompt: "Fix the parser crash in the lexer", messageType: "user" });
+  await complete(h, [message("user", "Fix the parser crash in the lexer"), message("assistant", "Lexer crash fixed and tests pass")]);
+  assert.equal(h.backend.requests.length, 1);
+  assert.match(JSON.parse(h.backend.requests[0].body).messages[0].content, /Lexer crash fixed/);
 });
