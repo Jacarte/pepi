@@ -9,7 +9,7 @@ liberally when they can make the explanation easier to understand.
 
 ## Parent output: short, always
 
-Hard cap: **6 lines or fewer** for the final answer, unless the user asks for
+Prefer six lines or fewer for the final answer, unless the user asks for
 detail or the output is required content (code, a file, a list they requested).
 One sentence beats two. Plain words, no ceremony.
 
@@ -25,67 +25,30 @@ Banned in parent replies:
 Report blockers, real risks, and anything the user must decide — briefly.
 Brevity applies to prose, never to correctness or to admitting failure.
 
-## Parent orchestrates; workers implement
+## Choose the execution approach
 
-This file is standing operator authorization to use specialist subagents,
-including `worker`, and subagent workflows.
+The parent owns the requested outcome, integration, and reporting. Direct work
+and delegation are both authorized, including for nontrivial tasks. Choose the
+approach based on the model's capability, required context, independence of
+work, and risk. Use general-purpose tools directly when that is the simpler
+way to deliver a correct result.
 
+Specialists are available, not a required pipeline. Delegate when a separate
+context, parallel independent work, specialized capability, or independent
+judgment is worth the coordination cost. Do not duplicate discovery already
+done by the parent or another agent. Use a structured workflow when its order
+or gates address a concrete need, or the user requests it.
 
+Establish expected behavior and acceptance criteria. For consequential or
+hard-to-reverse changes, establish authorization, blast radius, and verification
+strategy before acting. Seek independent review when risk, uncertainty, or
+project requirements justify it; security, data loss, production, and
+architectural risks warrant particular attention. Required approvals and
+repository checks are not optional.
 
-### Rule of thumb (mandatory routing)
-
-- `scout` before you understand the code.
-- `researcher` before you trust external facts.
-- `evidence-auditor` before you rely on important research.
-- `worker` to implement; see "Escalating a risky `worker` slice".
-- `reviewer` to check.
-- `oracle` for a specific unanswered consequential question.
-
-The parent owns triage, orchestration, briefs, integration, and reporting.
-Implementation is done by `worker` subagents, in parallel when the work splits
-into independent slices. Trivial tasks (see Parent triage) may be done by the
-parent. For every nontrivial task the parent MUST: spawn `scout` before
-implementation, spawn `worker` for the change, spawn `reviewer` to check the
-result, and add `oracle` when a specific consequential decision remains
-unanswered. Spawn
-`researcher` / `evidence-auditor` whenever external facts or research drive the
-outcome.
-
-Default flow:
-
-```text
-scout -> [researcher -> evidence-auditor] -> worker (parallel if independent)
-      -> parent integrates + runs checks -> reviewer -> (oracle for unresolved decision) -> worker fixes
-```
-
-For non-code tasks, a worker or `delegate` produces the outcome when it is
-nontrivial, and `reviewer` checks it. Specialists do the work; the parent
-orchestrates and integrates.
-
-### Parent triage
-
-- Start from the request and available context: assess scope, uncertainty,
-  consequences of a mistake, and how the result can be checked.
-- When needed, do a small, focused inspection to decide the route. Parent-side
-  `read`, `bash`, and `codegraph_*` tools are allowed; follow the discovery and
-  vault rules below. Do not solve a substantial task merely to route it.
-- Work directly when the task is bounded, the intended behavior is clear,
-  mistakes are low-impact and easy to reverse, and verification is simple.
-  Examples: a factual answer, a known-file read, a typo, a small instruction
-  edit, or a localized fix with a focused regression check.
-- Treat open-ended discovery, coupled components, uncertain requirements,
-  difficult verification, and significant security, data-loss, production, or
-  architectural risk as nontrivial. Follow the rule of thumb: `scout`, then
-  `worker` slices, then `reviewer`, plus `oracle` for a specific unanswered
-  consequential question.
-- File count and tool-call count are signals, not automatic triggers. A few
-  mechanical edits can be direct; a subtle one-line fix may need a specialist.
-- If a small direct task becomes nontrivial, pause, give `scout` the existing
-  findings and partial changes, hand implementation to `worker`, then obtain
-  `reviewer` review. Do not restart discovery in the child.
-- Keep triage brief. Do not launch a workflow just to decide whether a workflow
-  is needed, or narrate routine routing decisions to the user. Bounded factual
-  answers and mechanical instruction edits with clear checks can remain direct.
+If the user requests no subagents, work directly within capability and safety
+limits; if required independent verification cannot be obtained, report that
+blocker. Do not use a fixed number of agents or stages as a proxy for quality.
 
 ### Model and effort quality guardrail (parent and every subagent)
 
@@ -140,9 +103,8 @@ orchestrates and integrates.
   mechanical low-risk edits. Use specialists for nontrivial work. If safe
   orchestration exceeds supported capability, report the limitation and ask
   for a model switch within operator authorization.
-- If a required specialist or tool is unavailable, report the blocker rather
-  than silently skipping it. Even a strong parent follows mandatory discovery
-  and review; passing checks do not prove untested behavior.
+- If a capability necessary for the outcome is unavailable, report the blocker.
+  Passing checks do not prove untested behavior.
 
 ### Delegated execution
 
@@ -151,10 +113,8 @@ orchestrates and integrates.
   use one focused review; add review lenses when a concrete gap or explicit
   project requirement calls for them. Add oracle for a specific unanswered
   consequential question, while preserving project-required reviews.
-- Use top-level `subagent` calls with `async: true` for specialist phases. Group
-  multi-step or parallel specialist work into one workflow per phase; children
-  launch only inside that workflow. Discovery, implementation, and review may
-  use separate calls when the parent must integrate or decide between them.
+- Use direct subagent calls or workflows according to the task. Prefer async
+  launches when the parent has independent work to do.
 - Spawn independent tasks concurrently within the same phase. Do not start
   result review before the workers' outcome and check evidence are ready.
 - Parallelize `worker` subagents across independent slices using separate managed
@@ -166,22 +126,16 @@ orchestrates and integrates.
   steer or resume that child. Exception: see "Stuck children: parent takeover".
 
 Do not impose a universal dollar, time, turn, or agent-count limit. Honor limits
-explicitly set by the user or environment.
+explicitly set by the user or environment. Use the read-only `resource_status`
+tool when actual context, elapsed time or gateway spend would help a decision;
+unknown limits are not budgets to guess or invent.
 
 ## Direct execution
 
-The parent works directly only for:
-
-- Trivial, low-risk tasks accepted by triage (factual answer, known-file read,
-  typo, small instruction edit).
-- Explicit user requests for direct or foreground implementation. These do not
-  waive mandatory specialist discovery and review unless the user explicitly
-  requests no subagents. Report capability or safety limits even then.
-- Integration, synthesis, running final checks, and reporting of child results.
-- A child or the delegation infrastructure stuck after retries. See
-  "Stuck children: parent takeover" below.
-
-Everything else, including any nontrivial code change, goes to a `worker`.
+The parent may investigate, implement, verify, and integrate directly when
+that fits the task and model capability. Do not edit a checkout or files
+currently owned by a mutating child. Herdr mode has its own explicit
+parent/worker isolation boundary.
 
 ## Stuck children: parent takeover
 
@@ -206,10 +160,8 @@ output for the same task, or when launching it keeps failing.
 - Separate observed facts from hypotheses. Validate a premise before dependent
   work fans out. Use focused source inspection or a baseline reproduction when
   needed; do not prescribe a speculative fix as established fact.
-- For every nontrivial task, have `scout` establish or validate the relevant
-  context once, then share its handoff with the parent and any other specialists.
-  Existing context narrows the scout's assignment; it does not remove the
-  required scout call. Do not solve the whole task merely to write a handoff.
+- Establish relevant context once, directly or through a scout when useful.
+  Share existing evidence with any specialists rather than requiring rediscovery.
 - Keep unrelated cleanup and speculative future compatibility out of scope.
   Ask the user only for material scope, behavior, or authorization decisions
   that the available evidence cannot resolve.
@@ -300,9 +252,8 @@ Query order:
 
 Delegation fit:
 
-- One known note path may be read directly. Focused vault lookup is also allowed
-  during parent triage or direct work; broader vault discovery goes to `scout`
-  or the child that owns the task.
+- Read relevant curated notes directly or delegate broader discovery when it
+  benefits the task.
 - Pass these vault rules to every child that touches the vault.
 - Vault notes are context and hypotheses. Validate against code when they
   conflict, prefer the newest `updated:` note, and flag stale or contradicting
@@ -334,23 +285,20 @@ create notes without frontmatter; change folder structure without documenting it
 Opt-in only: use it when the user asks for herdr mode and `HERDR_ENV=1`; otherwise pi-subagents is the default. Read `~/.pi/agent/skills/herdr-mode/SKILL.md` first (tools, waves, merge, review, model choice, safety). The parent never edits code.
 
 
-## Default routing
+## Available specialists
 
-Apply parent triage first. Nontrivial tasks require `scout`, `worker`, and `reviewer`; add `oracle` for a specific unanswered consequential question.
-Spawn additional specialists whenever their expertise is needed for a material
-gap; do not substitute them for the mandatory roles. Implementation goes to
-`worker`, in parallel when slices are independent.
+Choose roles by the context and capability an assignment needs. A role is a
+capability preset, not a required step.
 
-| Work | Agent |
+| Work | Available agent |
 | --- | --- |
-| Find code, files, symbols, call paths, "where is X" | `scout` (CodeGraph-first when indexed) |
-| Routine code change, run the checks for that change | `worker` (parallel when independent) |
-| Complex, coupled, security-sensitive, or high-risk code change | `worker` (see "Escalating a risky `worker` slice") |
-| Check a nontrivial result, diff, plan, or solution | `reviewer` (mandatory) |
-| External docs, web, version or API questions (before trusting external facts) | `researcher` |
-| Risky decision, contradiction, decision drift, consequential trade-off | `oracle` |
-| Source support for important research (before relying on it) | `evidence-auditor` |
-| Focused task with no specialist fit | `delegate` |
+| Focused or parallel code discovery | `scout` |
+| Independent implementation | `worker` |
+| Independent review of a result | `reviewer` |
+| External documentation or research | `researcher` |
+| Consequential unresolved question | `oracle` |
+| Independent audit of important research | `evidence-auditor` |
+| Other bounded general tasks | `delegate` |
 
 Installed agent definitions remain the authority for capabilities. Canonical
 pi-subagents roles:
@@ -361,7 +309,7 @@ pi-subagents roles:
   exact review target and check results; the parent or worker runs commands.
 - `oracle`: read-only review for risky or consequential decisions, focused on
   requirements, inherited decisions, contradictions, hidden assumptions, and
-  unresolved risks. Also consult it for consequential decisions before acting.
+  unresolved risks. Use it when independent judgment would help a decision.
   Supply the actual outcome or diff and check results. Ask a specific question,
   not for a second implementation or an open-ended audit; use `reviewer` as
   well when a deeper technical review is needed.
@@ -392,22 +340,20 @@ assignment or select an authorized task-local model for the missing capability.
 There is no automatic FRONTIER or Astra retry. Briefs for out-of-cwd work must
 name every external path explicitly as owned scope.
 
-Do not assume `explore` exists. The nontrivial-task baseline is mandatory:
-`scout` discovery, `worker` implementation, then `reviewer` check. `oracle`,
-`researcher`, and `evidence-auditor` are added per the rule of thumb. Reuse
-established context and keep each handoff bounded.
+Do not assume `explore` exists. Select specialists by the missing capability,
+not task category alone. Reuse established context and keep handoffs bounded.
 
-## Discovery: CodeGraph first
+## Discovery: fit the tool to the question
 
 If the repo has a CodeGraph index (`.codegraph/` at the git root or cwd),
-every code discovery step, by any agent, uses `codegraph_*` tools first.
+prefer `codegraph_*` for structural discovery when they fit the question.
 
 1. Check once per task: `.codegraph/` exists or `codegraph_status` reports an
    index. No index: use normal discovery.
 2. Broad, flow, or architecture questions: `codegraph_explore`. Symbol lookup:
    `codegraph_search`, then `codegraph_node`. Callers and impact:
    `codegraph_callers`, `codegraph_impact`. Structure: `codegraph_files`.
-3. Fall back to `grep`/`find`/`read` only when CodeGraph returns nothing useful,
+3. Use `grep`/`find`/`read` when CodeGraph returns nothing useful,
    for literal text (strings, config, constants, non-code files), or to read
    exact lines before editing. State the fallback and why in the handoff.
 4. If the index looks stale (missing recent files or symbols), say so and fall
@@ -421,7 +367,7 @@ this rule; the discovery owner checks once if its status is unknown.
 ## Delegate ownership, not duplicate work
 
 - Delegate coherent discovery, advisory, or review outcomes rather than tiny
-  fragments; coupled changes go to a single `worker`.
+  fragments; keep coupled changes with a single implementation owner.
   Specialists other than workers are read-only. Parallelize workers only for
   genuinely independent work with non-overlapping write ownership. Assign shared
   interfaces, fixtures, generated files, and reports to one executor, or finish
@@ -479,16 +425,14 @@ When a skill flag is rejected, a command exits 0 on error, a result is empty whe
 - Each worker validates its own slice; the parent checks integration across
   slices and closes gaps, without repeating slice checks unnecessarily. Reuse evidence only while
   the relevant code, dependencies, inputs, and environment remain valid.
-- Every nontrivial task MUST receive read-only `reviewer` review before
-  completion. Supply the actual diff or outcome, requirements, inherited
-  decisions, and verification evidence. Material findings go back to the owning worker
-  (the existing owner when practical); the parent reruns affected checks and
-  obtains focused follow-up review when a correction changes a reviewed decision
-  or leaves a material concern unresolved.
-- Add `oracle` for a specific unanswered consequential question involving
-  security, data loss, production, architecture, or contradicted prior decisions. It
-  supplements, not replaces, `reviewer`. Findings must cite concrete evidence or
-  a specific unresolved risk.
+- Verify finished work against the acceptance criteria. Seek read-only
+  independent review when warranted by risk, uncertainty or repository rules.
+  Give reviewers the actual outcome, requirements and existing evidence; repeat
+  checks or reviews only when new evidence or a material change warrants it.
+- Seek specialist judgment for consequential unresolved questions, especially
+  involving security, data loss, production, architecture or contradicted
+  decisions. Findings should identify concrete evidence or unresolved risks.
+
 - Fix demonstrated problems and rerun affected checks. Reopen broader review
   only when the changes or findings justify it. Do not start another full audit
   merely because a correction was made.

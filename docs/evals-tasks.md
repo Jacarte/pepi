@@ -459,6 +459,33 @@ compared only with a baseline of the same tier, tasks commit, profile, task list
 setup hash matches the PR's merge base. All of that, with the approval checklist and the accepted
 risks, is in [ci-eval.md](ci-eval.md).
 
+## Delegation policy ablation
+
+Inspired by [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/).
+Use the existing eval-only `--force-delegation` switch to isolate the effect of
+requiring worker implementation and reviewer verification instead of allowing
+the parent to choose. The forced arm does not reproduce the entire historical
+scout/worker/reviewer prompt.
+
+On the same checkout with the same Bedrock profile, task pin, provider
+credentials, skills, memory configuration and run count:
+
+```bash
+RUNS=3 ARMS="base forced" RUN_ARMS="base forced" \
+  FIXED_PREFIX=delegation-policy-v1 ./test_all.sh
+```
+
+Use a new fixed prefix for a fresh repeat; compare the two reports (Go/Rust and
+tasks) for correctness, regressions, tool calls, tokens, cost and wall time.
+Inspect actual delegation traces and failures, not just self-reported reviews.
+Repeat the base arm with another prefix to estimate noise. Do not infer a win
+from cost alone, and do not claim a performance improvement before running
+the comparison. Compare the historical main commit separately if measuring
+the whole prompt change; keep the same model, tasks and environment. The
+plain profile is not a controlled third arm because it also changes tools
+and subagent availability; test minimal prompts with otherwise identical
+configuration separately.
+
 ## How to run
 
 Run from the root of this repo, where the Dagger workspace is. The agent needs an auth file and

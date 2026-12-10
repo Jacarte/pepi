@@ -24,6 +24,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "@earendil-works/pi-ai";
 
 const STATUS_ID = "litellm-budget";
 const REFRESH_MS = 60_000;
@@ -351,6 +352,8 @@ function errorMessage(error: unknown): string {
 
 export default function (pi: ExtensionAPI) {
 	let cached: BudgetInfo | undefined;
+	let cachedAt: number | undefined;
+	let turnStartedAt: number | undefined;
 	let lastError: string | undefined;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let running = false;
@@ -422,6 +425,7 @@ export default function (pi: ExtensionAPI) {
 		running = true;
 		try {
 			cached = await fetchBudgetInfo(baseUrl, apiKey);
+			cachedAt = Date.now();
 			// Uncapped key spend is lifetime (never resets) and also what we fall back to when the
 			// membership lookup transiently fails: recording it fakes thousands of "daily" spend.
 			if (cached.maxBudget) recordSnapshot(cached.spend, `${cached.source}:cap`);
@@ -457,6 +461,36 @@ export default function (pi: ExtensionAPI) {
 			clearInterval(timer);
 			timer = undefined;
 		}
+	});
+
+	// On demand only: no extra provider calls or recurring prompt injections.
+	pi.on("before_agent_start", () => { turnStartedAt = Date.now(); });
+	pi.registerTool({
+		name: "resource_status",
+		label: "Resource status",
+		description: "Read observed context usage, elapsed time since the current agent turn began, and cached LiteLLM gateway spend/cap if available. These are measurements, not task budgets; unknown limits are null. No network request.",
+		parameters: Type.Object({}, { additionalProperties: false }),
+		async execute(_id, _params, _signal, _update, ctx) {
+			const usage = ctx.getContextUsage();
+			const now = Date.now();
+			const cap = cached?.maxBudget ?? null;
+			const details = {
+				contextWindow: usage?.contextWindow ?? ctx.model?.contextWindow ?? null,
+				contextPercent: usage?.percent ?? null,
+				elapsedTurnSeconds: turnStartedAt === undefined ? null : Math.max(0, Math.floor((now - turnStartedAt) / 1000)),
+				gateway: cached ? {
+					spendUsd: cached.spend,
+					capUsd: cap !== null && cap > 0 ? cap : null,
+					remainingUsd: cap !== null && cap > 0 ? Math.max(0, cap - cached.spend) : null,
+					source: cached.source,
+					localOverrideConfigured: overrideBudget() !== null,
+					resetAt: cached.budgetResetAt,
+					observedAt: cachedAt === undefined ? null : new Date(cachedAt).toISOString(),
+					stale: Boolean(lastError) || cachedAt === undefined || now - cachedAt > 2 * REFRESH_MS,
+				} : null,
+			};
+			return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
+		},
 	});
 
 	pi.registerCommand("budget", {

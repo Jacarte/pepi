@@ -179,6 +179,13 @@ checked by Pi/provider at use time, not by the profile copy script.
 
 ### Subagent workflows
 
+Direct execution is authorized when appropriate. Specialist roles and the
+workflows below are optional capabilities; choose them when separate context,
+parallelism, independent judgment or ordered gates add value. Required approvals,
+repository checks, model authorization and Herdr isolation still apply.
+The read-only `resource_status` tool exposes observed context usage, elapsed
+turn time, and available gateway budget information on demand.
+
 `pi-subagents` supports delegation with isolated child contexts. This repo contains
 these workflow scripts:
 

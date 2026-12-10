@@ -1,4 +1,7 @@
-// workflows/implement.js
+// workflows/implement.ts
+// Optional structured implementation workflow. Choose it when its ordered
+// stages or approval gates are useful; direct execution is also valid.
+// Once selected, the workflow's verification and approval gates still apply.
 //
 // args:
 // {
