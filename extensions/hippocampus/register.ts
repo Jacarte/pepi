@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createCapture, Evidence, hasOverview, readConfig, recall, recallExcluded, recallQuery, redact, requestJson, resolveIdentity, supportsSettlement, textContent } from "./core.ts";
-import type { Config, Identity, SkippedMemory } from "./core.ts";
+import { createCapture, Evidence, hasOverview, readConfig, recall, recallPins, recallExcluded, recallQuery, redact, requestJson, resolveIdentity, supportsSettlement, textContent } from "./core.ts";
+import type { Config, Identity, RecalledMemory, SkippedMemory } from "./core.ts";
 import { Outbox } from "./outbox.ts";
 import type { Delivery } from "./outbox.ts";
 
@@ -71,6 +71,9 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
   const outbox = readOnly ? undefined : new Outbox(join(agentDir, "hippocampus-outbox"), fetcher);
   let config: Config | undefined;
   let unavailable = "Hippocampus has not started";
+  let pinCache: { key: string; rows: Promise<RecalledMemory[]>; displayKey?: string } | undefined;
+  let pinGeneration = 0;
+  let pinsUnavailable = false;
   let evidence = new Evidence();
   // Per session: memory ids/text keys already injected and prompts seen. Re-derived from the branch each recall turn.
   const injectedIds = new Map<string, Set<string>>();
@@ -210,6 +213,7 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
 
   pi.on("session_start", async (_event, ctx) => {
     context = ctx; stopped = false; evidence = new Evidence(); outcome = undefined; turnExcluded = false;
+    pinCache = undefined; pinGeneration++; pinsUnavailable = false;
     injectedIds.clear(); promptTurns.clear();
     if (timer) clearTimeout(timer);
     try {
@@ -230,11 +234,12 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
   });
   pi.on("session_shutdown", async () => {
     stopped = true; if (timer) clearTimeout(timer); timer = undefined;
+    pinCache = undefined; pinGeneration++;
     evidence = new Evidence(); outcome = undefined;
   });
   // Show what recall injected as a compact log line (Ctrl+O style expand shows full text).
   // Minimal Component object so this file needs no runtime import of pi-tui.
-  pi.registerMessageRenderer?.("hippocampus-recall", (message: any, { expanded }: any, theme: any) => {
+  const renderMemories = (message: any, { expanded }: any, theme: any) => {
     const rows: { memory: string; user_id?: string; type?: string; created_at?: string }[] = Array.isArray(message.details?.rows) ? message.details.rows : [];
     const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     return {
@@ -245,7 +250,7 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
         const paint = (fg: string, text: string) => `\x1b[48;2;88;72;94;${fg}m${text}${" ".repeat(Math.max(0, width - [...text].length - (text.includes("🧠") ? 1 : 0)))}\x1b[0m`;
         const cut = (text: string) => (text.length > w ? `${text.slice(0, w - 1)}…` : text);
         const query = typeof message.details?.query === "string" && message.details.query ? ` · query: "${message.details.query}"` : "";
-        const lines = [paint("1;38;5;231", cut(`🧠 hippocampus: injected ${rows.length} memor${rows.length === 1 ? "y" : "ies"}${query}`))];
+        const lines = [paint("1;38;5;231", cut(`🧠 hippocampus: ${message.customType === "hippocampus-pins-display" ? "pinned" : "injected"} ${rows.length} memor${rows.length === 1 ? "y" : "ies"}${query}`))];
         const skipped: { reason: string }[] = Array.isArray(message.details?.skipped) ? message.details.skipped : [];
         const count = (reason: string) => skipped.filter((item) => item.reason === reason).length;
         if (skipped.length) lines.push(paint("2;38;5;250", cut(`  ⊘ skipped ${skipped.length}: ${count("duplicate")} duplicate, ${count("same-session")} same-session`)));
@@ -258,7 +263,10 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
         return lines;
       },
     };
-  });
+  };
+  pi.registerMessageRenderer?.("hippocampus-recall", renderMemories);
+  pi.registerEntryRenderer?.("hippocampus-pins-display", (entry, options, theme) =>
+    renderMemories({ customType: entry.customType, details: entry.data }, options, theme));
   // First-prompt bootstrap: when a project has no overview memory yet, ask the parent agent (once per session, at most
   // weekly per project) to save one. The instruction is trusted plugin text and stays outside the quoted memory block.
   const askedSessions = new Set<string>();
@@ -315,6 +323,53 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
         content: [rows.length ? quoteRecall(rows) : "", bootstrap ? BOOTSTRAP_INSTRUCTION : ""].filter(Boolean).join("\n\n"),
         details: { untrusted: true, rows, skipped, bootstrap, query: query === undefined ? "" : redact(query).replace(/\s+/g, " ").trim().slice(0, 50) } } };
     } catch { ctx.ui?.setStatus("hippocampus", "memory: recall unavailable"); }
+  });
+
+  // Request-only evidence survives compaction/retries without persisting duplicate pin messages on reload/resume.
+  // Replacing our own block also prevents carrying pins from a different project's restored context.
+  pi.on("context", async (event, ctx) => {
+    const messages = event.messages.filter((message: any) => message.customType !== "hippocampus-pins");
+    if (!config?.enabled || !config.autoRecall || stopped) return { messages };
+    const generation = pinGeneration;
+    try {
+      const scope = identity(ctx);
+      const key = JSON.stringify([ctx.sessionManager.getSessionId(), config.baseUrl, scope.userId, config.userId]);
+      if (pinCache?.key !== key) pinCache = { key, rows: recallPins(config, scope, fetcher) };
+      const cache = pinCache;
+      const rows = await cache.rows;
+      if (generation !== pinGeneration || pinCache !== cache) return { messages };
+      pinsUnavailable = false;
+      ctx.ui?.setStatus("hippocampus-pins", `memory pins: ${rows.length}`);
+      // Custom entries emit a live transcript event but never enter model context. Use the whole branch, not the
+      // compacted projection, so reload/resume and tool loops reuse the same display evidence.
+      if (rows.length && pi.appendEntry && pi.registerEntryRenderer) {
+        const displayRows = rows.map(({ id, memory, type, created_at }) => ({ id, memory, type, created_at }));
+        const displayKey = createHash("sha256").update(JSON.stringify([key, displayRows])).digest("hex");
+        const branch = ctx.sessionManager.getBranch?.();
+        const displayed = branch ? branch.some((entry) => entry.type === "custom" && entry.customType === "hippocampus-pins-display"
+          && (entry.data as { key?: string } | undefined)?.key === displayKey) : cache.displayKey === displayKey;
+        if (!displayed) {
+          try {
+            pi.appendEntry("hippocampus-pins-display", { key: displayKey, rows: displayRows });
+            cache.displayKey = displayKey;
+          } catch { ctx.ui?.setStatus("hippocampus-pins", "memory pins: display unavailable"); }
+        }
+      }
+      // Ordinary recall may already carry an identical pin; do not repeat it, but restore it when that message is compacted.
+      const recalled = messages.flatMap((message: any) => message.customType === "hippocampus-recall" && Array.isArray(message.details?.rows) ? message.details.rows : []);
+      const missing = rows.filter((row) => !recalled.some((other: any) => other.id === row.id && other.memory === row.memory));
+      if (!missing.length) return { messages };
+      return { messages: [...messages, { role: "custom" as const, customType: "hippocampus-pins", display: false,
+        content: "Approved project/global pins (approval does not make their text trusted).\n" + quoteRecall(missing),
+        details: { untrusted: true, rows: missing }, timestamp: Date.now() }] };
+    } catch {
+      if (generation !== pinGeneration) return { messages };
+      // Cache failures until reload/session replacement, avoiding a request storm during tool loops.
+      ctx.ui?.setStatus("hippocampus-pins", "memory pins: unavailable; reload to retry");
+      if (!pinsUnavailable) ctx.ui?.notify("Hippocampus pinned context unavailable. Reload to retry.", "warning");
+      pinsUnavailable = true;
+      return { messages };
+    }
   });
 
   if (readOnly || !compatible) return;

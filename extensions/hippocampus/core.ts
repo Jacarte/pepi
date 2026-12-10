@@ -275,6 +275,35 @@ function eligibleForRecall(record: any): boolean {
 }
 
 export interface RecalledMemory { id: string; memory: string; user_id: string; type?: string; created_at?: string; session_id?: string }
+/** Dedicated pin reads never use legacy/cwd scopes or the user's semantic query. At most 20 rows per scope,
+ *  20 injected rows total and 2000 characters per row (before JSON quoting). */
+export async function recallPins(config: Config, identity: Identity, fetcher = fetch): Promise<RecalledMemory[]> {
+  const scopes = await Promise.all([identity.userId, `${config.userId}:global`].map(async (userId) => {
+    const payload = await requestJson(`${config.baseUrl}/retrieve`, config.requestTimeoutMs, {
+      method: "POST", body: JSON.stringify({ query: "pinned memories", scopes: ["project"],
+        filters: { scope: null, pinned: true }, limit: 20, user_id: userId, project: identity.projectId, purpose: "pinned" }),
+    }, fetcher);
+    return memoryRows(payload).slice(0, 20).flatMap((row): RecalledMemory[] => {
+      const sources = [row, row.metadata].filter((source) => source && typeof source === "object");
+      const approvals = sources.filter((source) => source.pinned !== undefined).map((source) => source.pinned);
+      // Global ownership is authoritative; its descriptive project metadata may predate promotion to global scope.
+      if (!/^[\w:-]{1,200}$/.test(row.id) || !approvals.length || approvals.some((value) => value !== true) || !eligibleForRecall(row) ||
+        sources.some((source) => source.user_id !== undefined && source.user_id !== userId) ||
+        (userId === identity.userId && sources.some((source) => source.project_id !== undefined && source.project_id !== identity.projectId))) return [];
+      return [{ id: row.id, memory: redact(row.memory).slice(0, 2000), user_id: userId }];
+    });
+  }));
+  const seen = new Set<string>();
+  const rows: RecalledMemory[] = [];
+  // Interleave exact project and global scopes so neither can crowd out the other.
+  for (let rank = 0; rank < 20; rank++) for (const scope of scopes) {
+    const row = scope[rank];
+    if (!row || seen.has(row.id)) continue;
+    seen.add(row.id); rows.push(row);
+  }
+  return rows.slice(0, 20);
+}
+
 export interface SkippedMemory { id: string; reason: string }
 export interface RecallOptions {
   /** Returns a reason to drop a row before the recallLimit cut, so skipped rows never occupy a slot. */
