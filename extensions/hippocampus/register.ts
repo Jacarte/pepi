@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { createCapture, Evidence, hasOverview, readConfig, recall, recallQuery, redact, requestJson, resolveIdentity, supportsSettlement } from "./core.ts";
+import { createCapture, Evidence, hasOverview, readConfig, recall, recallExcluded, recallQuery, redact, requestJson, resolveIdentity, supportsSettlement, textContent } from "./core.ts";
 import type { Config, Identity, SkippedMemory } from "./core.ts";
 import { Outbox } from "./outbox.ts";
 import type { Delivery } from "./outbox.ts";
@@ -77,6 +77,8 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
   const promptTurns = new Map<string, number>();
   const textKey = (text: string) => "t:" + createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
   let outcome: string | undefined;
+  // Set by every before_agent_start: the current turn is an excluded prompt (e.g. wake text), so it is not captured.
+  let turnExcluded = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pumping: Promise<Delivery[]> | undefined;
   let stopped = false;
@@ -181,8 +183,8 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
   });
 
   /** Re-derive dedup state and the prompt-turn count from the current branch: compaction, forks and resumes then
-   *  forget recall messages that left the branch. Turns count over the whole branch; dedup marks come only from
-   *  the entries the model still sees. Without a branch source, the in-memory state is kept. */
+   *  forget recall messages that left the branch. Turns count over the whole branch, minus excluded prompts; dedup marks
+   *  come only from the entries the model still sees. Without a branch source, the in-memory state is kept. */
   function rebuildFromBranch(ctx: ExtensionContext, sessionId: string) {
     try {
       const manager = ctx.sessionManager as any;
@@ -190,8 +192,12 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
       if (!Array.isArray(branch)) return;
       const contextEntries: Array<Record<string, any>> = typeof manager.buildContextEntries === "function"
         ? manager.buildContextEntries() : modelContextEntries(branch);
+      const patterns = config?.recallExclude ?? [];
       let users = 0;
-      for (const entry of branch) if ((entry?.message ?? entry)?.role === "user") users++;
+      for (const entry of branch) {
+        const message = entry?.message ?? entry;
+        if (message?.role === "user" && !recallExcluded(patterns, textContent(message.content))) users++;
+      }
       const marks = new Set<string>();
       for (const entry of contextEntries) {
         if (entry?.customType !== "hippocampus-recall") continue;
@@ -203,21 +209,24 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
   }
 
   pi.on("session_start", async (_event, ctx) => {
-    context = ctx; stopped = false; evidence = new Evidence(); outcome = undefined;
+    context = ctx; stopped = false; evidence = new Evidence(); outcome = undefined; turnExcluded = false;
     injectedIds.clear(); promptTurns.clear();
-    rebuildFromBranch(ctx, ctx.sessionManager.getSessionId());
     if (timer) clearTimeout(timer);
     try {
       config = readConfig(agentDir);
       unavailable = config.enabled ? "" : "disabled";
       if (config.enabled) identity(ctx);
     } catch (error: any) { unavailable = error.message; config = undefined; }
+    // After readConfig: the branch rebuild skips excluded prompts, which needs the configured patterns.
+    rebuildFromBranch(ctx, ctx.sessionManager.getSessionId());
     if (!readOnly && config?.enabled && config.autoCapture && !compatible) {
       ctx.ui?.notify("Hippocampus automatic capture requires Pi >=1.1.0. Recall and explicit memory operations remain available.", "warning");
     }
     showStatus();
     if (writesPaused()) ctx.ui?.notify(pauseMessage, "warning");
     if (config?.enabled && !readOnly) await pump().catch(reportFailure);
+    // Last, because pump and showStatus overwrite the status line.
+    if (config && config.recallExcludeInvalid > 0) ctx.ui?.setStatus("hippocampus", "memory: invalid recallExclude pattern ignored");
   });
   pi.on("session_shutdown", async () => {
     stopped = true; if (timer) clearTimeout(timer); timer = undefined;
@@ -266,16 +275,21 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
     try { mkdirSync(agentDir, { recursive: true }); writeFileSync(bootstrapFile, JSON.stringify({ ...readBootstrap(), [projectKey(projectId)]: new Date().toISOString() })); } catch { /* best effort */ }
   };
   pi.on("before_agent_start", async (event, ctx) => {
-    if (!config?.enabled || !config.autoRecall) return;
     const prompt = "prompt" in event ? event.prompt : undefined;
+    turnExcluded = typeof prompt === "string" && !!config && recallExcluded(config.recallExclude, prompt);
+    if (!config?.enabled || !config.autoRecall) return;
     if (typeof prompt !== "string" || !prompt.trim()) return;
     const sessionId = ctx.sessionManager.getSessionId();
     rebuildFromBranch(ctx, sessionId);
     // Turns 1, N+1, 2N+1, ... recall (trivial prompts never do). Other turns make no recall request and inject no rows;
     // the first prompt of a session still gets the bootstrap check, so a trivial or skipped first turn can ask for an overview.
-    const turn = (promptTurns.get(sessionId) ?? 0) + 1;
-    promptTurns.set(sessionId, turn);
-    const query = !trivialPrompt(prompt) && (turn - 1) % config.recallEveryNTurns === 0 ? recallQuery(prompt) : undefined;
+    // Excluded prompts are not turns at all: they neither recall nor advance the count.
+    let query: string | undefined;
+    if (!turnExcluded) {
+      const turn = (promptTurns.get(sessionId) ?? 0) + 1;
+      promptTurns.set(sessionId, turn);
+      query = !trivialPrompt(prompt) && (turn - 1) % config.recallEveryNTurns === 0 ? recallQuery(prompt) : undefined;
+    }
     try {
       const scope = identity(ctx);
       const injected = injectedIds.get(sessionId) ?? new Set<string>();
@@ -305,12 +319,12 @@ export function registerHippocampus(pi: ExtensionAPI, dependencies: Dependencies
 
   if (readOnly || !compatible) return;
   pi.on("agent_start", async () => { outcome = undefined; });
-  pi.on("agent_end", async (event) => { if (config?.enabled && config.autoCapture) evidence.add(event.messages); });
+  pi.on("agent_end", async (event) => { if (config?.enabled && config.autoCapture && !turnExcluded) evidence.add(event.messages); });
   pi.on("agent_before_settle", async (event) => { outcome = event.outcome; });
   pi.on("agent_settled", async (event, ctx) => {
     const completed = outcome === "completed" && event.aborted === false;
     const finished = evidence;
-    evidence = new Evidence(); outcome = undefined;
+    evidence = new Evidence(); outcome = undefined; turnExcluded = false;
     if (!completed || !config?.enabled || !config.autoCapture) return;
     if (writesPaused()) { showStatus(); return; }
     const observedAt = new Date().toISOString();
