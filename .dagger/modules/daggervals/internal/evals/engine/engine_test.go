@@ -268,3 +268,25 @@ func TestSkillsLoaded(t *testing.T) {
 		t.Fatalf("no skill must be an empty list, got %v", none)
 	}
 }
+
+// The mutation score applies only to tasks from the tasks repo (RepoTask). A plain GoTask
+// (goFixture) applies its test patch into the agent workspace, so it must not be mutated.
+func TestIsGoTaskMatchesRepoTaskOnly(t *testing.T) {
+	repo := tasks.FixTask{Env: tasks.RepoTask{GoTask: tasks.GoTask{Repo: "r"}}}
+	plain := tasks.FixTask{Env: tasks.GoTask{Repo: "r"}}
+	if !isGoTask(repo) {
+		t.Error("RepoTask must be a mutation target")
+	}
+	if isGoTask(plain) {
+		t.Error("plain GoTask must not be a mutation target: its harness tests live in the workspace")
+	}
+}
+
+func TestIsDiffErrorOnlyForTheErrorPrefix(t *testing.T) {
+	if !IsDiffError("Error getting final diff: exit 1") {
+		t.Error("error text must be recognized")
+	}
+	if IsDiffError("diff --git a/x b/x\n") || IsDiffError("") {
+		t.Error("a diff or an empty diff is not an error")
+	}
+}

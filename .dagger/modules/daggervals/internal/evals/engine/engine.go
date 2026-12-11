@@ -13,6 +13,8 @@ import (
 
 	"dagger/daggervals/internal/dagger"
 	"dagger/daggervals/internal/evals/memory"
+	"dagger/daggervals/internal/evals/metrics"
+	"dagger/daggervals/internal/evals/mutation"
 	"dagger/daggervals/internal/evals/network"
 	tasks "dagger/daggervals/internal/evals/task"
 
@@ -185,6 +187,10 @@ type TaskOutcome struct {
 
 	// Memory is set only when the eval ran with memory on or off (Engine.Memory).
 	Memory *MemoryStats `json:",omitempty"`
+
+	// Metrics are the verbosity numbers of the agent's Go changes (package metrics). Nil when
+	// they could not be computed, which the reports show as n/a. They never change Valid.
+	Metrics *metrics.Metrics `json:",omitempty"`
 
 	// Sessions has one entry per `pi -p` of a multi-session task, nil for a single session.
 	// The fields above then cover the whole task: AgentStats and the NetworkStats counters
@@ -394,13 +400,15 @@ func (e *Engine) runTask(ctx context.Context, preparedEnv *dagger.Container, tas
 	if outputErr != nil {
 		outputError = outputErr.Error()
 	}
+	finalDiff := task.Env.GetFinalDiff(ctx, result)
 	outcome := &TaskOutcome{
 		Task:             task.Env.GetRepo(),
 		ProblemStatement: task.ProblemStatement,
 		Valid:            valid && validationErr == nil,
 		ValidationError:  validationError,
 		GoldenPatch:      task.GoldenPatch,
-		FinalDiff:        task.Env.GetFinalDiff(ctx, result),
+		FinalDiff:        finalDiff,
+		Metrics:          codeMetrics(ctx, result, tasks.WorkspaceDir, finalDiff, isGoTask(task)),
 		Output:           tailBytes(output, MaxOutputBytes),
 		OutputError:      outputError,
 		Milestones:       grade.results,
@@ -670,6 +678,68 @@ func (e *Engine) verify(ctx context.Context, task tasks.FixTask, container *dagg
 		return false, milestoneGrade{}, fmt.Errorf("task %s failed validation", repo)
 	}
 	return true, milestoneGrade{}, nil
+}
+
+// codeMetrics measures the Go changes of the final workspace. A failure leaves them nil (n/a):
+// the metrics are informational, so they must not fail the run. goTask also runs the mutation
+// score (Go tasks only); a failing mutation run is recorded in its state, not as an error.
+func codeMetrics(ctx context.Context, workspace *dagger.Container, workdir, finalDiff string, goTask bool) *metrics.Metrics {
+	if IsDiffError(finalDiff) {
+		return nil
+	}
+	sources := map[string]string{}
+	var changedProd []string
+	for _, file := range metrics.ParseDiff(finalDiff) {
+		if !strings.HasSuffix(file.Path, ".go") {
+			continue
+		}
+		contents, err := workspace.Directory(workdir).File(file.Path).Contents(ctx)
+		if err != nil {
+			return nil
+		}
+		sources[file.Path] = contents
+		if !strings.HasSuffix(file.Path, "_test.go") {
+			changedProd = append(changedProd, file.Path)
+		}
+	}
+	m, err := metrics.Compute(finalDiff, sources)
+	if err != nil {
+		return nil
+	}
+	if goTask {
+		m.Mutation = mutationResult(ctx, workspace, workdir, changedProd)
+	}
+	return &m
+}
+
+// diffErrorPrefix is what the task environments return from GetFinalDiff when diffing fails.
+const diffErrorPrefix = "Error getting final diff:"
+
+// IsDiffError reports whether finalDiff is an error text, not a diff: metrics are then n/a.
+func IsDiffError(finalDiff string) bool {
+	return strings.HasPrefix(finalDiff, diffErrorPrefix)
+}
+
+// mutationResult runs gremlins on the changed production files; a Dagger failure is an error
+// state with its reason, never a score.
+func mutationResult(ctx context.Context, workspace *dagger.Container, workdir string, changedProd []string) *mutation.Result {
+	goFiles, err := workspace.Directory(workdir).Glob(ctx, "**/*.go")
+	if err != nil {
+		return &mutation.Result{State: mutation.Error, Reason: "list go files: " + err.Error(), ChangedFiles: changedProd}
+	}
+	res, err := mutation.Run(ctx, workspace, workdir, goFiles, changedProd)
+	if err != nil {
+		return &mutation.Result{State: mutation.Error, Reason: "gremlins run: " + err.Error(), ChangedFiles: changedProd}
+	}
+	return &res
+}
+
+// isGoTask reports whether the mutation score applies: only tasks from the tasks repo, whose
+// workspace holds the agent's seed alone. The goFixture tasks apply their test patch into the
+// agent workspace, so mutating them would also mutate the harness's own tests.
+func isGoTask(task tasks.FixTask) bool {
+	_, ok := task.Env.(tasks.RepoTask)
+	return ok
 }
 
 // saveCache stores a completed run (including failed validation) so it can be exported.
