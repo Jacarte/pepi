@@ -216,8 +216,10 @@ export async function hasOverview(config: Config, identity: Identity, fetcher = 
 }
 
 export interface Capture { captureId: string; destination: string; body: string; timeoutMs: number }
+/** `pinned` is only ever "pending": an agent can request a pin, and only an admin endpoint may approve it (stored as true).
+ *  Overviews are always pending too: they are shown only after an admin approves them. */
 export function createCapture(config: Config, identity: Identity, sessionId: string, content: string,
-  infer: boolean, observedAt: string, refs: string[] = [], kind?: "overview"): Capture {
+  infer: boolean, observedAt: string, refs: string[] = [], kind?: "overview", pinned?: "pending"): Capture {
   const captureId = `pepi-${randomUUID()}`;
   const body = JSON.stringify({
     messages: [{ role: "user", content: redact(content) }],
@@ -226,7 +228,8 @@ export function createCapture(config: Config, identity: Identity, sessionId: str
       source: "pepi", source_agent: "parent", project_id: identity.projectId,
       session_id: sessionId, observed_at: observedAt, source_refs: refs, capture_kind: infer ? "completed_activity" : kind ?? "explicit",
       // A project overview is a durable fact: label it and slow its decay so it outlives ordinary captures.
-      ...(kind === "overview" ? { type: "stable-fact", decay_half_life_days: OVERVIEW_HALF_LIFE_DAYS } : {})
+      ...(kind === "overview" ? { type: "stable-fact", decay_half_life_days: OVERVIEW_HALF_LIFE_DAYS } : {}),
+      ...(pinned || kind === "overview" ? { pinned: "pending" } : {})
     },
   });
   return { captureId, destination: `${config.baseUrl}/memories`, body, timeoutMs: config.requestTimeoutMs };

@@ -866,9 +866,18 @@ test("first prompt asks the parent to save a project overview once, only when no
   assert.equal(first.message.details.bootstrap, true);
   assert.match(first.message.content, /no overview memory yet/);
   assert.match(first.message.content, /kind \\"overview\\"|kind "overview"/);
+  assert.match(first.message.content, /admin approves it in the CMS/);
   assert.ok(bodies.some((b) => b.filters?.capture_kind === "overview"));
   // Same recalled memory and no pending bootstrap: nothing is re-injected on the next turn.
   assert.equal(await h.emit("before_agent_start", { prompt: "another question about the project", messageType: "user" }), undefined);
+});
+
+test("a pending overview still counts as existing, so no bootstrap instruction is asked", async (t) => {
+  const h = await harness(t, { config: { autoRecall: true, recallLegacyCwd: false },
+    fetcher: async () => Response.json({ results: [{ id: "o1", memory: "overview", metadata: { capture_kind: "overview", pinned: "pending" } }] }) });
+  const result = await h.emit("before_agent_start", { prompt: "hello there project team", messageType: "user" });
+  assert.equal(result.message.details.bootstrap, false);
+  assert.doesNotMatch(result.message.content, /no overview memory yet/);
 });
 
 test("no bootstrap instruction when an overview memory already exists", async (t) => {
@@ -877,6 +886,44 @@ test("no bootstrap instruction when an overview memory already exists", async (t
   const result = await h.emit("before_agent_start", { prompt: "hello there project team", messageType: "user" });
   assert.equal(result.message.details.bootstrap, false);
   assert.doesNotMatch(result.message.content, /no overview memory yet/);
+});
+
+test("pinned add stores metadata pinned as pending, never true, and rejects a non-boolean pinned", async (t) => {
+  const h = await harness(t, { config: { autoRecall: false } });
+  assert.equal((await h.execute({ action: "add", content: "Always use pnpm.", pinned: "yes" })).isError, true);
+  await h.execute({ action: "add", content: "Always use pnpm.", pinned: true });
+  await h.execute({ action: "add", content: "Plain fact about the parser." });
+  const posts = h.backend.requests.filter((r: any) => r.method === "POST" && r.url === "/memories").map((r: any) => JSON.parse(r.body));
+  assert.equal(posts.length, 2, "the rejected call sends nothing");
+  assert.equal(posts[0].metadata.pinned, "pending");
+  assert.equal(posts[0].metadata.capture_kind, "explicit");
+  assert.equal(posts[0].infer, false);
+  assert.equal("pinned" in posts[1].metadata, false);
+  assert.equal(JSON.stringify(posts).includes('"pinned":true'), false, "no write ever stores pinned true");
+});
+
+test("pinned and kind are independent: an overview can also request a pin", async (t) => {
+  const h = await harness(t, { config: { autoRecall: false } });
+  await h.execute({ action: "add", content: "Purpose: demo. Stack: Go.", kind: "overview", pinned: true });
+  const body = JSON.parse(h.backend.requests.find((r: any) => r.method === "POST" && r.url === "/memories").body);
+  assert.equal(body.metadata.capture_kind, "overview");
+  assert.equal(body.metadata.type, "stable-fact");
+  assert.equal(body.metadata.pinned, "pending");
+});
+
+test("install.ts schema declares pinned as a boolean on the closed add schema", () => {
+  // install.ts imports the pi package, which node cannot resolve from this directory, so evaluate its schema literal from source.
+  const source = readFileSync(new URL("../extensions/hippocampus/install.ts", import.meta.url), "utf8");
+  const start = source.indexOf("parameters: {") + "parameters: ".length;
+  let depth = 0, end = start;
+  for (; end < source.length; end++) {
+    if (source[end] === "{") depth++;
+    else if (source[end] === "}" && --depth === 0) break;
+  }
+  const schema = new Function(`return (${source.slice(start, end + 1)});`)();
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(schema.properties.pinned.type, "boolean");
+  assert.deepEqual(Object.keys(schema.properties).sort(), ["action", "content", "kind", "memory_id", "pinned", "query"]);
 });
 
 test("add with kind overview stores a long-lived stable-fact and rejects unknown kinds", async (t) => {
@@ -890,6 +937,7 @@ test("add with kind overview stores a long-lived stable-fact and rejects unknown
   assert.equal(body.metadata.capture_kind, "overview");
   assert.equal(body.metadata.type, "stable-fact");
   assert.equal(body.metadata.decay_half_life_days, 30);
+  assert.equal(body.metadata.pinned, "pending", "an overview is shown only after admin approval");
 });
 
 test("read-only entry blocks all writes and never drains an existing outbox", async (t) => {
