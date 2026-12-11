@@ -415,7 +415,7 @@ When upgrading an existing installation:
 | `extensions/` | Local extension sources and subagent display config |
 | `prompts/` | Prompt templates, including `/pr-review` |
 | `workflows/` | Subagent workflow scripts |
-| `skills/` | Tracked skills: `kanllo-board` (internal Kanllo board workflow; needs its API, bash, curl, jq), `herdr-mode` (opt-in herdr panes), `wayfinder-notes` (Visor note format), `papercut` (agents log friction to `logs/papercuts.jsonl`) |
+| `skills/` | Tracked skills: `herdr-mode` (opt-in herdr panes), `wayfinder-notes` (Visor note format), `papercut` (agents log friction to `logs/papercuts.jsonl`) |
 | `bin/skill-lint`, `bin/papercut` | `skill-lint` checks every `SKILL.md` (name, description, body length; warnings for missing numbered steps or troubleshooting); `test_all.sh` runs it non-fatally. `papercut` appends one JSON line per friction report |
 | `.dagger/` | Evaluation harnesses written in Go with dagger (see [Evals](#evals)) |
 
