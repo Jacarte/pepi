@@ -92,7 +92,11 @@
           "mem0_memory"
         ],
         "thinking": "medium",
-        "fast": false
+        "fast": false,
+        "subagentOnlyExtensions": [
+          "/Users/javcab/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/Users/javcab/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       },
       "worker": {
         "model": "gpt-6.1-sol",
@@ -193,7 +197,11 @@
         ],
         "model": "gpt-6.1-sol",
         "thinking": "medium",
-        "fast": false
+        "fast": false,
+        "subagentOnlyExtensions": [
+          "/Users/javcab/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/Users/javcab/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       }
     },
     "defaultSubagentOnlyExtensions": [

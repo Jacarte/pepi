@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const profiles = ["codex", "bedrock", "cloud", "gemini"];
+const profiles = ["codex", "bedrock", "bedrock-sonnet", "cloud", "gemini", "openai"];
 const nativeRoles = ["oracle", "delegate", "researcher", "worker", "scout", "reviewer", "evidence-auditor"];
 const readonlySuffix = "/extensions/subagent-only/hippocampus-readonly.ts";
 const fallbackSuffix = "/extensions/subagent-only/mem0-fallback.ts";
@@ -30,6 +30,11 @@ function checkMemoryWiring(settings: any) {
   const defaults = settings.subagents.defaultSubagentOnlyExtensions;
   const overrides = settings.subagents.agentOverrides;
   for (const role of nativeRoles) assert.ok(overrides[role].tools.includes("mem0_memory"), role);
+  const memoryExtensions = defaults.filter((path: string) =>
+    path.endsWith(readonlySuffix) || path.endsWith(fallbackSuffix));
+  for (const role of ["researcher", "evidence-auditor"]) {
+    assert.deepEqual(overrides[role].subagentOnlyExtensions, memoryExtensions, `${role}: explicit memory providers`);
+  }
   const entryLists = [
     ["defaults", defaults],
     ...Object.entries(overrides)

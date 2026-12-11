@@ -173,7 +173,11 @@
           "ketch_crawl",
           "mem0_memory"
         ],
-        "thinking": "medium"
+        "thinking": "medium",
+        "subagentOnlyExtensions": [
+          "/Users/javier.cabrera/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/Users/javier.cabrera/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       },
       "evidence-auditor": {
         "tools": [
@@ -185,7 +189,11 @@
           "ketch_crawl",
           "mem0_memory"
         ],
-        "thinking": "medium"
+        "thinking": "medium",
+        "subagentOnlyExtensions": [
+          "/Users/javier.cabrera/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/Users/javier.cabrera/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       }
     },
     "defaultSubagentOnlyExtensions": [
