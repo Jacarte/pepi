@@ -101,13 +101,15 @@ orchestrates and integrates.
   | --- | --- |
   | Parent | `gpt-6-astra` |
   | Unpinned subagents | `gpt-6.1-sol` |
-  | Regular worker | `gpt-6.1-sol` |
+  | Worker (all assignments) | `gpt-6-luna` |
   | Reviewer or oracle judgment | `gpt-6-astra` |
   | Researcher or evidence-auditor | `gpt-6.1-sol` |
-  | Bounded scout or delegate | `gpt-6-luna` |
+  | Scout (all assignments) or delegate | `gpt-6-luna` |
   | Mechanical writer | explicit `openai-codex/gpt-6-luna:medium` |
-  | Exploratory or coupled discovery when needed | explicit `openai-codex/gpt-6.1-sol:medium` |
 
+  Codex scouts and workers always use `openai-codex/gpt-6-luna`, including
+  exploratory discovery, risky work, and retries. Explicit launch models must
+  preserve these pins; a different model requires new user authorization.
   Other profiles own their model defaults; do not impose Codex IDs on them.
   Codex native roles set `fast: false` for standard child service by default;
   an explicit per-run `fast: true` overrides that setting. This does not
