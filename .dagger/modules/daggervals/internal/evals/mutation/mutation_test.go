@@ -3,6 +3,7 @@ package mutation
 import (
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,41 @@ func TestExcludeFlagsKeepOnlyChangedProductionFiles(t *testing.T) {
 	want := []string{`^b\.go$`, `^a_test\.go$`, `^sub/c\.go$`}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestClassifyErrorReasonQuotesStderrTail(t *testing.T) {
+	var lines []string
+	for i := 1; i <= 30; i++ {
+		lines = append(lines, "line "+strconv.Itoa(i))
+	}
+	res := Classify(nil, 1, strings.Join(lines, "\n"), false, nil)
+	if res.State != Error {
+		t.Fatalf("got %+v", res)
+	}
+	if !strings.Contains(res.Reason, "line 30") || !strings.Contains(res.Reason, "line 19") {
+		t.Errorf("reason should quote the last lines: %q", res.Reason)
+	}
+	if strings.Contains(res.Reason, "line 1\n") {
+		t.Errorf("reason should not carry the whole log: %q", res.Reason)
+	}
+}
+
+func TestClassifyInstallFailureIsErrorWithStderr(t *testing.T) {
+	stderr := "gremlins install failed: go: github.com/go-gremlins/gremlins@v0.8.0 requires go >= 1.27.0"
+	res := Classify(nil, 1, stderr, false, []string{"retry/retry.go"})
+	if res.State != Error || !strings.Contains(res.Reason, "requires go >= 1.27.0") {
+		t.Fatalf("got %+v", res)
+	}
+	if len(res.ChangedFiles) != 1 {
+		t.Errorf("changed files must be kept: %+v", res)
+	}
+}
+
+func TestStderrTailBoundsLength(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	tail := stderrTail(long)
+	if len(tail) > stderrTailBytes+3 {
+		t.Errorf("tail too long: %d", len(tail))
 	}
 }

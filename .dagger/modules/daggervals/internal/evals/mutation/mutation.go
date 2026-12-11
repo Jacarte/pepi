@@ -74,10 +74,10 @@ func Classify(report []byte, exitCode int, stderr string, capped bool, changedFi
 		res.State, res.Reason = Timeout, fmt.Sprintf("gremlins hit the %s cap; it writes no counts on an interrupted run", RunCap)
 		return res
 	case len(report) == 0 && strings.Contains(stderr, "failed to gather coverage"):
-		res.State, res.Reason = TestsFailOnClean, lastLine(stderr)
+		res.State, res.Reason = TestsFailOnClean, stderrTail(stderr)
 		return res
 	case len(report) == 0:
-		res.State, res.Reason = Error, fmt.Sprintf("gremlins exit %d, no report: %s", exitCode, lastLine(stderr))
+		res.State, res.Reason = Error, fmt.Sprintf("gremlins exit %d, no report; stderr tail:\n%s", exitCode, stderrTail(stderr))
 		return res
 	}
 	var out output
@@ -111,10 +111,25 @@ func Classify(report []byte, exitCode int, stderr string, capped bool, changedFi
 	return res
 }
 
-// lastLine is the last non-empty line of s, for a reason.
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
+// stderrTailLines and stderrTailBytes bound the stderr quoted in a reason.
+const (
+	stderrTailLines = 12
+	stderrTailBytes = 1500
+)
+
+// stderrTail is the last stderrTailLines lines of s, cut to stderrTailBytes from the end, so a
+// reason says why a run failed without carrying the whole log.
+func stderrTail(s string) string {
+	s = strings.TrimSpace(s)
+	lines := strings.Split(s, "\n")
+	if len(lines) > stderrTailLines {
+		lines = lines[len(lines)-stderrTailLines:]
+	}
+	tail := strings.Join(lines, "\n")
+	if len(tail) > stderrTailBytes {
+		tail = "..." + tail[len(tail)-stderrTailBytes:]
+	}
+	return tail
 }
 
 // ExcludeFlags builds gremlins --exclude-files values that keep only the changed production
