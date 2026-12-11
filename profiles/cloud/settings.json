@@ -89,7 +89,11 @@
           "ketch_crawl",
           "mem0_memory"
         ],
-        "thinking": "medium"
+        "thinking": "medium",
+        "subagentOnlyExtensions": [
+          "/root/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/root/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       },
       "worker": {
         "model": "gpt-6-luna",
@@ -214,7 +218,11 @@
           "ketch_crawl",
           "mem0_memory"
         ],
-        "thinking": "medium"
+        "thinking": "medium",
+        "subagentOnlyExtensions": [
+          "/root/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
+          "/root/.pi/agent/extensions/subagent-only/mem0-fallback.ts"
+        ]
       }
     },
     "defaultSubagentOnlyExtensions": [
