@@ -4,6 +4,7 @@ import (
 	"context"
 	"dagger/daggervals/internal/dagger"
 	"dagger/daggervals/internal/evals/engine"
+	"dagger/daggervals/internal/evals/metrics"
 	"encoding/json"
 	"regexp"
 	"sort"
@@ -53,6 +54,8 @@ type taskReport struct {
 	// Sessions is set for multi-session tasks only (see TaskOutcome.Sessions).
 	Sessions []engine.SessionOutcome `json:"sessions,omitempty"`
 	Memory   *engine.MemoryStats     `json:"memory,omitempty"`
+	// Metrics are the code verbosity numbers (see engine.TaskOutcome.Metrics); nil is n/a.
+	Metrics *metrics.Metrics `json:"metrics,omitempty"`
 }
 
 type milestoneSummary struct {
@@ -335,6 +338,7 @@ func buildReports(results []engine.TaskOutcome) []taskReport {
 		}
 		report.MaxScore, report.Scoring, report.TimedOut, report.Profile, report.Memory = r.MaxScore, r.Scoring, r.TimedOut, r.Profile, r.Memory
 		report.AgentExitCode, report.AgentError = r.AgentExitCode, r.AgentError
+		report.Metrics = r.Metrics
 		report.Sessions = r.Sessions
 		if r.MaxScore > 0 {
 			// a pointer, so a score of 0 is not dropped by omitempty

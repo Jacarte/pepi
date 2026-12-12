@@ -15,6 +15,8 @@ import (
 	"dagger/daggervals/internal/evals/llm"
 	judge "dagger/daggervals/internal/evals/llm-judge"
 	"dagger/daggervals/internal/evals/memory"
+	"dagger/daggervals/internal/evals/metrics"
+	"dagger/daggervals/internal/evals/mutation"
 	"dagger/daggervals/internal/evals/recall"
 
 	"dagger/daggervals/internal/evals/setup"
@@ -508,6 +510,78 @@ func readOutcomes(ctx context.Context, file *dagger.File) ([]engine.TaskOutcome,
 		return nil, fmt.Errorf("not an eval cache file ([]TaskOutcome JSON): %w", err)
 	}
 	return outcomes, nil
+}
+
+// RecomputeMetrics rebuilds each cached run's workspace from its FinalDiff applied to the seed
+// tasks/<name>/seed of tasksRepo, computes the verbosity metrics, and returns the cache file
+// with them set (see package recompute). No agent runs. A run whose seed is missing or whose
+// diff does not apply keeps no metrics (n/a). The mutation score is not recomputed here.
+func (m *Daggervals) RecomputeMetrics(
+	ctx context.Context,
+	cache []*dagger.File,
+	tasksRepo *dagger.Directory,
+) (*dagger.File, error) {
+	var all []engine.TaskOutcome
+	for i, file := range cache {
+		outcomes, err := readOutcomes(ctx, file)
+		if err != nil {
+			return nil, fmt.Errorf("file %d: %w", i+1, err)
+		}
+		all = append(all, outcomes...)
+	}
+	base := dag.Container().From("ubuntu:24.04").
+		WithExec([]string{"env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "git"})
+	for i := range all {
+		// The mutation score is not recomputed: keep the one the run stored.
+		var kept *mutation.Result
+		if old := all[i].Metrics; old != nil {
+			kept = old.Mutation
+		}
+		all[i].Metrics = recomputeOne(ctx, base, tasksRepo, all[i])
+		if all[i].Metrics != nil {
+			all[i].Metrics.Mutation = kept
+		}
+	}
+	encoded, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return dag.Directory().WithNewFile("recomputed-cache.json", string(encoded)).File("recomputed-cache.json"), nil
+}
+
+// recomputeOne is nil (n/a) when the seed is missing, the diff does not apply or a changed file
+// cannot be read.
+func recomputeOne(ctx context.Context, base *dagger.Container, tasksRepo *dagger.Directory, outcome engine.TaskOutcome) *metrics.Metrics {
+	if outcome.Skipped {
+		return nil
+	}
+	if engine.IsDiffError(outcome.FinalDiff) {
+		return nil
+	}
+	seed := tasksRepo.Directory(outcome.Task + "/seed")
+	ws := base.WithDirectory("/seed", seed).WithWorkdir("/seed")
+	if outcome.FinalDiff != "" {
+		// An empty diff means the agent changed nothing: the seed is the workspace.
+		ws = ws.
+			WithNewFile("/tmp/final.diff", outcome.FinalDiff).
+			WithExec([]string{"git", "apply", "--whitespace=nowarn", "/tmp/final.diff"})
+	}
+	sources := map[string]string{}
+	for _, file := range metrics.ParseDiff(outcome.FinalDiff) {
+		if !strings.HasSuffix(file.Path, ".go") {
+			continue
+		}
+		contents, err := ws.Directory("/seed").File(file.Path).Contents(ctx)
+		if err != nil {
+			return nil
+		}
+		sources[file.Path] = contents
+	}
+	computed, err := metrics.Compute(outcome.FinalDiff, sources)
+	if err != nil {
+		return nil
+	}
+	return &computed
 }
 
 // CompareRuns compares two or more eval cache files, as CompareEvals does for two. labels

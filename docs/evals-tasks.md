@@ -336,6 +336,42 @@ Status: no skill task exists at the pinned tasks ref, and the harness does not y
 `skills/` folder as the staging source in CI. The `tasks-skills` shard (in `internal/evals/ci/tiers.go`)
 is therefore not added. It needs a tasks-repo bump with the `skill-<name>` tasks, plus that staging.
 
+## Code metrics
+
+Each Go task run also reports how verbose the agent's change is. The numbers are
+computed by `internal/evals/metrics` from the final diff against the seed, only for
+`.go` files, and split into production and `_test.go` code:
+
+- `linesAdded`: non-blank added lines.
+- `commentLines` and `commentRatio`: added lines that hold only a comment, over `linesAdded`.
+- `noiseComments`: comment groups that restate the code next to them. GoDoc on exported
+  symbols is never noise. A comment is noise when it is commented-out Go code, or when at
+  least 60% of its words (3+ letters) appear in the code line it describes, unless it has a
+  why-marker (`because`, `since`, `so`, `note`, `why`, ...).
+- `complexity`: cyclomatic complexity (gocyclo rules) of the functions the run changed:
+  count, mean, max and how many are above 10.
+
+The metrics are informational. They never change `valid` or `score`. A run whose changed
+files could not be read has no metrics, shown as n/a, not 0. Files that do not parse are
+counted in `unparsedFiles` and their functions are not measured.
+
+Mutation score (Go tasks, in the live run): gremlins v0.8.0 runs once over the agent's
+changed production files, with the agent's own tests only, under a 5-minute cap. The score
+is killed / (killed + survived), timed-out mutants counting as killed. Each run is one of:
+`scored`, `no-tests`, `no-prod-changes` (the agent changed no production Go file, so no container runs), `tests-fail-on-clean`, `timeout` or `error`, with a reason. A run with
+no result is never 0. gremlins v0.8.0 has no sampling flag, so the mutants are not a seeded
+100-mutant sample. A big workspace may hit the cap, and an interrupted gremlins run writes no
+counts, so the result is `timeout` without a score. Per-mutant runs are the known follow-up.
+
+Recompute without rerunning the agent: `RecomputeMetrics` rebuilds each cached run's
+workspace from its FinalDiff applied to `tasks/<name>/seed` of a tasks checkout, then
+computes the verbosity metrics. It does not recompute the mutation score. A run whose seed
+is missing or whose diff does not apply shows n/a.
+
+Compare-runs prints a table: per arm the mean over runs with the min-max spread, the delta
+against the first arm, and a direction marker per metric. Mutation is the mean over scored
+runs, with `k/n scored; reasons`. There is no combined score.
+
 ## Architecture
 
 Components, from the command to the verdict.

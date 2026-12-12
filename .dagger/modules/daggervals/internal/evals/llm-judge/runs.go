@@ -11,6 +11,7 @@ import (
 
 	"dagger/daggervals/internal/dagger"
 	"dagger/daggervals/internal/evals/engine"
+	"dagger/daggervals/internal/evals/metrics"
 )
 
 // Files with the same label are repetitions of one arm. The aggregation is done in Go so
@@ -118,8 +119,28 @@ type armTask struct {
 	AgentFailedRuns int `json:"agentFailedRuns"`
 	// Memory is set when any run of the task has memory stats.
 	Memory *armMemory `json:"memory,omitempty"`
+	// Code is the verbosity metrics over the runs that have them (nil when none has).
+	Code *armCode `json:"code,omitempty"`
 	// Sessions summarizes each session over the runs of a multi-session task.
 	Sessions []armSession `json:"sessions,omitempty"`
+}
+
+// armCode summarizes metrics.Metrics over the runs that have it, per group of files.
+type armCode struct {
+	Production armCodeGroup `json:"production"`
+	Test       armCodeGroup `json:"test"`
+}
+
+// armCodeGroup is one group (production or test) of armCode.
+type armCodeGroup struct {
+	LinesAdded    numStats `json:"linesAdded"`
+	CommentRatio  numStats `json:"commentRatio"`
+	NoiseComments numStats `json:"noiseComments"`
+	// ComplexityMean and ComplexityMax are over the runs that changed a function.
+	ComplexityMean numStats `json:"complexityMean"`
+	ComplexityMax  numStats `json:"complexityMax"`
+	// Over10 is the number of functions over complexity 10, per run.
+	Over10 numStats `json:"over10"`
 }
 
 // armSession is session Index (from 1) of a multi-session task over the arm's runs.
@@ -392,8 +413,59 @@ func aggregateTask(task string, present []taskReport, missing []int) armTask {
 	t.Tokens, t.PatchLines = stats(tokens), stats(patch)
 	t.ToolCalls, t.SubagentCalls = stats(tools), stats(subCalls)
 	t.Memory = aggregateMemory(present)
+	t.Code = aggregateCode(present)
 	t.Sessions = aggregateSessions(present)
 	return t
+}
+
+// aggregateCode is nil when no run has metrics. A run with nil metrics is n/a, not zero.
+func aggregateCode(present []taskReport) *armCode {
+	var prod, test []metrics.CodeMetrics
+	var pcx, tcx []metrics.Complexity
+	for _, r := range present {
+		if r.Metrics == nil {
+			continue
+		}
+		prod = append(prod, r.Metrics.Production)
+		test = append(test, r.Metrics.Test)
+	}
+	if len(prod) == 0 {
+		return nil
+	}
+	for _, m := range prod {
+		if m.Complexity != nil {
+			pcx = append(pcx, *m.Complexity)
+		}
+	}
+	for _, m := range test {
+		if m.Complexity != nil {
+			tcx = append(tcx, *m.Complexity)
+		}
+	}
+	return &armCode{
+		Production: codeGroupStats(prod, pcx),
+		Test:       codeGroupStats(test, tcx),
+	}
+}
+
+func codeGroupStats(group []metrics.CodeMetrics, complexity []metrics.Complexity) armCodeGroup {
+	var added, ratio, noise, mean, max, over []float64
+	for _, m := range group {
+		added = append(added, float64(m.LinesAdded))
+		noise = append(noise, float64(m.NoiseComments))
+		if m.CommentRatio != nil {
+			ratio = append(ratio, *m.CommentRatio)
+		}
+	}
+	for _, c := range complexity {
+		mean = append(mean, c.Mean)
+		max = append(max, float64(c.Max))
+		over = append(over, float64(c.Over10))
+	}
+	return armCodeGroup{
+		LinesAdded: stats(added), CommentRatio: stats(ratio), NoiseComments: stats(noise),
+		ComplexityMean: stats(mean), ComplexityMax: stats(max), Over10: stats(over),
+	}
 }
 
 func medianOf(s numStats) float64 {
@@ -444,6 +516,8 @@ type PreparedRuns struct {
 	// Files maps path to content: the arms file and one report file per run.
 	Files  map[string]string
 	Prompt string
+	// CodeTable is the code metrics table (see CodeTable), nil when no run has metrics.
+	CodeTable []string
 }
 
 // PrepareCompareRuns aggregates the runs and builds the files and the prompt. It calls no model.
@@ -465,7 +539,7 @@ func PrepareCompareRuns(runs []RunInput) (*PreparedRuns, error) {
 		runPaths = append(runPaths, path)
 	}
 	prompt := COMPARE_RUNS_PROMPT + "\n" + armsFilePath + "\nPer-run reports (read them only to check a claim):\n" + strings.Join(runPaths, "\n") + "\n"
-	return &PreparedRuns{Files: files, Prompt: prompt}, nil
+	return &PreparedRuns{Files: files, Prompt: prompt, CodeTable: CodeTable(runs)}, nil
 }
 
 func (j *Judge) CompareRuns(ctx context.Context, runs []RunInput, container *dagger.Container) ([]string, error) {
@@ -473,12 +547,20 @@ func (j *Judge) CompareRuns(ctx context.Context, runs []RunInput, container *dag
 	if err != nil {
 		return nil, err
 	}
-	return j.ask(ctx, container, prepared.Files, prepared.Prompt)
+	verdict, err := j.ask(ctx, container, prepared.Files, prepared.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	return append(prepared.CodeTable, verdict...), nil
 }
 
 // DryRunLines is what a dry run returns: the aggregate and the full prompt.
 func (p *PreparedRuns) DryRunLines() []string {
-	lines := []string{"=== " + armsFilePath + " ==="}
+	lines := append([]string{}, p.CodeTable...)
+	if len(lines) > 0 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, "=== "+armsFilePath+" ===")
 	lines = append(lines, strings.Split(p.Files[armsFilePath], "\n")...)
 	lines = append(lines, "", "=== run report files (not shown) ===")
 	paths := make([]string, 0, len(p.Files))
