@@ -69,3 +69,14 @@ func TestCodeTableMissingMetricIsNA(t *testing.T) {
 		t.Errorf("run without metrics must render n/a:\n%s", text)
 	}
 }
+
+func TestMutationNoteCountsNoProdChangesAsReason(t *testing.T) {
+	scored := 0.8
+	note := mutationNote([]mutation.Result{
+		{State: mutation.Scored, Score: &scored},
+		mutation.NoProdChangesResult(),
+	})
+	if !strings.Contains(note, "0.80 (0.80–0.80) (1/2 scored; reasons: no-prod-changes 1)") {
+		t.Errorf("note: %s", note)
+	}
+}

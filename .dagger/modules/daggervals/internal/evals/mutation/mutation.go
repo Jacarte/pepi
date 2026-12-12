@@ -28,6 +28,9 @@ const (
 	NoTests State = "no-tests"
 	// TestsFailOnClean means the agent's tests did not pass before any mutation.
 	TestsFailOnClean State = "tests-fail-on-clean"
+	// NoProdChanges means the agent changed no production Go file, so gremlins has nothing to
+	// mutate. No container runs.
+	NoProdChanges State = "no-prod-changes"
 	// Timeout means the run hit RunCap; no counts are available.
 	Timeout State = "timeout"
 	// Error means the run failed for another reason; Reason says which.
@@ -62,6 +65,12 @@ type output struct {
 			Status string `json:"status"`
 		} `json:"mutations"`
 	} `json:"files"`
+}
+
+// NoProdChangesResult is the result when changedFiles, the production Go files the run
+// changed, is empty: nothing is mutated and no score exists.
+func NoProdChangesResult() Result {
+	return Result{State: NoProdChanges, Reason: "agent changed no production files"}
 }
 
 // Classify turns one gremlins run into a Result. report is the -o JSON, or empty when gremlins

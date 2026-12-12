@@ -358,7 +358,7 @@ counted in `unparsedFiles` and their functions are not measured.
 Mutation score (Go tasks, in the live run): gremlins v0.8.0 runs once over the agent's
 changed production files, with the agent's own tests only, under a 5-minute cap. The score
 is killed / (killed + survived), timed-out mutants counting as killed. Each run is one of:
-`scored`, `no-tests`, `tests-fail-on-clean`, `timeout` or `error`, with a reason. A run with
+`scored`, `no-tests`, `no-prod-changes` (the agent changed no production Go file, so no container runs), `tests-fail-on-clean`, `timeout` or `error`, with a reason. A run with
 no result is never 0. gremlins v0.8.0 has no sampling flag, so the mutants are not a seeded
 100-mutant sample. A big workspace may hit the cap, and an interrupted gremlins run writes no
 counts, so the result is `timeout` without a score. Per-mutant runs are the known follow-up.

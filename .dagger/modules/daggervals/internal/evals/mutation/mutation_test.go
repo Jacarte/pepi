@@ -1,6 +1,8 @@
 package mutation
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"reflect"
 	"strconv"
@@ -123,5 +125,41 @@ func TestStderrTailBoundsLength(t *testing.T) {
 	tail := stderrTail(long)
 	if len(tail) > stderrTailBytes+3 {
 		t.Errorf("tail too long: %d", len(tail))
+	}
+}
+
+func TestRunWithoutProdChangesSkipsContainer(t *testing.T) {
+	// A nil workspace proves no container work happens: Run must return before touching it.
+	res, err := Run(context.Background(), nil, "/testbed", []string{"a.go"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != NoProdChanges || res.Score != nil || res.Reason == "" {
+		t.Fatalf("got %+v", res)
+	}
+}
+
+func TestNoProdChangesIsNotAnErrorOrScore(t *testing.T) {
+	res := NoProdChangesResult()
+	if res.State != NoProdChanges || res.State == Error || res.Score != nil {
+		t.Fatalf("got %+v", res)
+	}
+	data, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"state":"no-prod-changes"`) {
+		t.Errorf("json: %s", data)
+	}
+}
+
+// Caches written before the state existed still parse: unknown state strings stay strings.
+func TestOldCachedStateStillParses(t *testing.T) {
+	var res Result
+	if err := json.Unmarshal([]byte(`{"state":"error","reason":"gremlins exit 0"}`), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.State != Error {
+		t.Fatalf("got %+v", res)
 	}
 }

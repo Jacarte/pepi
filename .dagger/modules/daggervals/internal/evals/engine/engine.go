@@ -723,6 +723,10 @@ func IsDiffError(finalDiff string) bool {
 // mutationResult runs gremlins on the changed production files; a Dagger failure is an error
 // state with its reason, never a score.
 func mutationResult(ctx context.Context, workspace *dagger.Container, workdir string, changedProd []string) *mutation.Result {
+	if len(changedProd) == 0 {
+		res := mutation.NoProdChangesResult()
+		return &res
+	}
 	goFiles, err := workspace.Directory(workdir).Glob(ctx, "**/*.go")
 	if err != nil {
 		return &mutation.Result{State: mutation.Error, Reason: "list go files: " + err.Error(), ChangedFiles: changedProd}

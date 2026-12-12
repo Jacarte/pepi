@@ -35,6 +35,9 @@ const timeoutExitCode = 124
 // Only the workspace's own tests run: nothing is overlaid. goFiles are the module's .go files
 // (module-relative), changedFiles the production files the agent changed.
 func Run(ctx context.Context, ws *dagger.Container, workdir string, goFiles, changedFiles []string) (Result, error) {
+	if len(changedFiles) == 0 {
+		return NoProdChangesResult(), nil
+	}
 	install := fmt.Sprintf("GOBIN=/usr/local/bin GOTOOLCHAIN=%s go install github.com/go-gremlins/gremlins/cmd/gremlins@%s",
 		installToolchain, GremlinsVersion)
 	installed := ws.
