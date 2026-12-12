@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"dagger/daggervals/internal/evals/engine"
+	"dagger/daggervals/internal/evals/metrics"
 )
 
 func TestParseLabels(t *testing.T) {
@@ -414,5 +415,27 @@ func TestCompareRunsPromptNamesTheFields(t *testing.T) {
 		if !strings.Contains(COMPARE_RUNS_PROMPT, want) {
 			t.Errorf("COMPARE_RUNS_PROMPT lacks %q", want)
 		}
+	}
+}
+
+func TestAggregateCodeSkipsRunsWithoutMetrics(t *testing.T) {
+	ratio := 0.25
+	with := taskReport{Metrics: &metrics.Metrics{
+		Production: metrics.CodeMetrics{LinesAdded: 8, CommentRatio: &ratio, NoiseComments: 1,
+			Complexity: &metrics.Complexity{Functions: 2, Mean: 3, Max: 4, Over10: 0}},
+	}}
+	without := taskReport{}
+	code := aggregateCode([]taskReport{with, without})
+	if code == nil {
+		t.Fatal("want metrics from the one run that has them")
+	}
+	if code.Production.LinesAdded.N != 1 || code.Production.CommentRatio.N != 1 {
+		t.Errorf("run without metrics must not count: %+v", code.Production)
+	}
+	if code.Test.LinesAdded.N != 1 || code.Test.ComplexityMax.N != 0 {
+		t.Errorf("a run with metrics counts its test group (zero lines is a value, not n/a), got %+v", code.Test)
+	}
+	if aggregateCode([]taskReport{without}) != nil {
+		t.Errorf("no run with metrics must give nil (n/a)")
 	}
 }

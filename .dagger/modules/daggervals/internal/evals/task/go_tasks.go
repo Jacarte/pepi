@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-const goWorkdir = "/testbed"
+// WorkspaceDir is where every task environment keeps the repo the agent works in.
+const WorkspaceDir = "/testbed"
+
+const goWorkdir = WorkspaceDir
 
 // GoTask is the Environment of a Go repo pinned at a commit.
 type GoTask struct {
