@@ -91,19 +91,20 @@ orchestrates and integrates.
 
 - Choose models explicitly for the actual assignment, following operator scope
   and the active profile.
-- Every profile starts at `medium`; profiles with subagents also set
-  `defaultThinking` and enabled role `thinking` to `medium`, overriding bundled
-  role defaults. These are startup values. A role name alone does not determine
-  effort.
-- For the Codex profile, keep these model defaults:
+- Each profile's parent starts at `medium`. Profiles with subagents also set
+  `defaultThinking` and enabled role `thinking` to `medium` as startup defaults,
+  overriding bundled role defaults. The Codex worker is explicitly `high`; this
+  role-level setting takes precedence over that baseline. A role name alone does
+  not determine effort.
+- Astra 6.3 is the top Codex model. Keep these role defaults:
 
   | Assignment | Model |
   | --- | --- |
-  | Parent | `gpt-6-astra` |
-  | Unpinned subagents | `gpt-6.1-sol` |
-  | Worker (all assignments) | `gpt-6-luna` |
-  | Reviewer or oracle judgment | `gpt-6-astra` |
-  | Researcher or evidence-auditor | `gpt-6.1-sol` |
+  | Parent | `gpt-6.3-astra` |
+  | Unpinned subagents | `gpt-6.2-sol` |
+  | Worker (all assignments) | `gpt-6-luna` (high effort) |
+  | Reviewer or oracle judgment | `gpt-6.3-astra` |
+  | Researcher or evidence-auditor | `gpt-6.2-sol` |
   | Scout (all assignments) or delegate | `gpt-6-luna` |
   | Mechanical writer | explicit `openai-codex/gpt-6-luna:medium` |
 
