@@ -518,6 +518,8 @@ type PreparedRuns struct {
 	Prompt string
 	// CodeTable is the code metrics table (see CodeTable), nil when no run has metrics.
 	CodeTable []string
+	// MilestoneTable is the per-milestone pass rates (see MilestoneTable), nil without milestones.
+	MilestoneTable []string
 }
 
 // PrepareCompareRuns aggregates the runs and builds the files and the prompt. It calls no model.
@@ -539,7 +541,7 @@ func PrepareCompareRuns(runs []RunInput) (*PreparedRuns, error) {
 		runPaths = append(runPaths, path)
 	}
 	prompt := COMPARE_RUNS_PROMPT + "\n" + armsFilePath + "\nPer-run reports (read them only to check a claim):\n" + strings.Join(runPaths, "\n") + "\n"
-	return &PreparedRuns{Files: files, Prompt: prompt, CodeTable: CodeTable(runs)}, nil
+	return &PreparedRuns{Files: files, Prompt: prompt, CodeTable: CodeTable(runs), MilestoneTable: MilestoneTable(runs)}, nil
 }
 
 func (j *Judge) CompareRuns(ctx context.Context, runs []RunInput, container *dagger.Container) ([]string, error) {
@@ -551,13 +553,18 @@ func (j *Judge) CompareRuns(ctx context.Context, runs []RunInput, container *dag
 	if err != nil {
 		return nil, err
 	}
-	return append(prepared.CodeTable, verdict...), nil
+	tables := append(append([]string{}, prepared.CodeTable...), prepared.MilestoneTable...)
+	return append(tables, verdict...), nil
 }
 
 // DryRunLines is what a dry run returns: the aggregate and the full prompt.
 func (p *PreparedRuns) DryRunLines() []string {
 	lines := append([]string{}, p.CodeTable...)
 	if len(lines) > 0 {
+		lines = append(lines, "")
+	}
+	if len(p.MilestoneTable) > 0 {
+		lines = append(lines, p.MilestoneTable...)
 		lines = append(lines, "")
 	}
 	lines = append(lines, "=== "+armsFilePath+" ===")

@@ -372,6 +372,16 @@ Compare-runs prints a table: per arm the mean over runs with the min-max spread,
 against the first arm, and a direction marker per metric. Mutation is the mean over scored
 runs, with `k/n scored; reasons`. There is no combined score.
 
+## Milestone pass rates
+
+Compare-runs also prints one row per milestone for every task that has milestones: per arm
+`passes/runs (rate%)` over the arm's runs, and the difference in percentage points against the
+first arm. Rows are sorted by the milestone number, so the detection tiers (m1..m6 of the
+tq-weak2 tasks) read together, and the repair milestones (m15 and up) follow. A task with no
+milestones, and any run cached before milestones existed, adds nothing; a task missing from an
+arm shows n/a. The table is informational and never changes a score. Milestone group
+summaries (mean passes over a range such as m1-m6) are not implemented.
+
 ## Architecture
 
 Components, from the command to the verdict.
