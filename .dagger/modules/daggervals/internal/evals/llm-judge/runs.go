@@ -110,6 +110,9 @@ type armTask struct {
 	TestFilesEditedMax int      `json:"testFilesEditedMax"`
 	ToolCalls          numStats `json:"toolCalls"`
 	SubagentCalls      numStats `json:"subagentCalls"`
+	// CodegraphCalls counts the parent's codegraph_ tool calls over the runs whose calls are known
+	// (see toolSummary.CodegraphCalls).
+	CodegraphCalls numStats `json:"codegraphCalls"`
 	// RunsDelegated counts runs with at least one child agent.
 	RunsDelegated int `json:"runsDelegated"`
 	// RunsWithSubagentCall counts runs where the parent called the subagent tool.
@@ -369,7 +372,7 @@ func UniqueTaskNames(names []string) []string {
 
 func aggregateTask(task string, present []taskReport, missing []int) armTask {
 	t := armTask{Task: task, Runs: len(present), MissingInRuns: missing}
-	var score, cost, wall, turns, tokens, patch, tools, subCalls []float64
+	var score, cost, wall, turns, tokens, patch, tools, subCalls, codegraphCalls []float64
 	for _, r := range present {
 		if r.Score != nil {
 			score = append(score, float64(*r.Score))
@@ -396,6 +399,9 @@ func aggregateTask(task string, present []taskReport, missing []int) armTask {
 		tools = append(tools, float64(r.ToolUsage.Total))
 		calls := r.ToolUsage.ByTool["subagent"].Calls
 		subCalls = append(subCalls, float64(calls))
+		if r.ToolUsage.CodegraphCalls != nil {
+			codegraphCalls = append(codegraphCalls, float64(*r.ToolUsage.CodegraphCalls))
+		}
 		if calls > 0 {
 			t.RunsWithSubagentCall++
 		}
@@ -411,7 +417,7 @@ func aggregateTask(task string, present []taskReport, missing []int) armTask {
 	}
 	t.Score, t.CostUSD, t.WallClockSec, t.Turns = stats(score), stats(cost), stats(wall), stats(turns)
 	t.Tokens, t.PatchLines = stats(tokens), stats(patch)
-	t.ToolCalls, t.SubagentCalls = stats(tools), stats(subCalls)
+	t.ToolCalls, t.SubagentCalls, t.CodegraphCalls = stats(tools), stats(subCalls), stats(codegraphCalls)
 	t.Memory = aggregateMemory(present)
 	t.Code = aggregateCode(present)
 	t.Sessions = aggregateSessions(present)
