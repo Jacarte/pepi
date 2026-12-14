@@ -6,7 +6,8 @@
     "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:pi-ketch",
-    "npm:@dietrichgebert/ponytail"
+    "npm:@dietrichgebert/ponytail",
+    "./packages/pi-codegraph-ensure"
   ],
   "defaultModel": "gpt-6.1-sol",
   "defaultProvider": "openai",

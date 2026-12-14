@@ -35,7 +35,7 @@ func (t RepoTask) PrepareEnvForTesting(ctx context.Context) dagger.WithContainer
 type RepoTestEnv struct{}
 
 func (RepoTestEnv) Script(ctx context.Context) (string, error) {
-	return fmt.Sprintf("cd %s\ngit add -A\ngit write-tree > %s\n", goWorkdir, BaseTreeFile), nil
+	return fmt.Sprintf("cd %s\n%s\ngit write-tree > %s\n", goWorkdir, stageAgentWork, BaseTreeFile), nil
 }
 
 func seedPath(name string) string { return "tasks/" + name + "/seed" }
@@ -92,11 +92,11 @@ func (o RepoTaskOracle) ValidateFinalAnswer(ctx context.Context, container *dagg
 	return true, nil
 }
 
-// GradeMilestones grades the agent's /testbed (without .git). It returns the graded milestones,
+// GradeMilestones grades the agent's /testbed (without .git and .codegraph). It returns the graded milestones,
 // which the score and the validity count, and the skill milestones, graded from skillsLoaded,
 // which are only reported.
 func (o RepoTaskOracle) GradeMilestones(ctx context.Context, container *dagger.Container, skillsLoaded []string) (graded, skill []MilestoneResult, err error) {
-	results, err := o.GradeWorkspace(ctx, container.Directory(goWorkdir).WithoutDirectory(".git"), skillsLoaded)
+	results, err := o.GradeWorkspace(ctx, container.Directory(goWorkdir).WithoutDirectory(".git").WithoutDirectory(".codegraph"), skillsLoaded)
 	if err != nil {
 		return nil, nil, err
 	}

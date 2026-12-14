@@ -41,12 +41,16 @@ curl -fsSL "https://go.dev/dl/go%s.linux-${arch}.tar.gz" | tar -C /usr/local -xz
 		c.GoVersion)
 }
 
+// stageAgentWork stages the workspace except .codegraph: the codegraph index the agent's tools
+// create is not part of the fix, and staging it would put .codegraph/.gitignore in the diff.
+const stageAgentWork = "git add -A -- . ':(exclude).codegraph'"
+
 // GetFinalDiff returns what the agent changed, including new files, and excludes the
 // test patch that the harness applied before the agent started.
 func (c GoTask) GetFinalDiff(ctx context.Context, container *dagger.Container) string {
 	diff, err := container.
 		WithWorkdir(goWorkdir).
-		WithExec([]string{"bash", "-c", "git add -A && git diff --cached \"$(cat " + BaseTreeFile + ")\""}).
+		WithExec([]string{"bash", "-c", stageAgentWork + " && git diff --cached \"$(cat " + BaseTreeFile + ")\""}).
 		Stdout(ctx)
 	if err != nil {
 		return fmt.Sprintf("Error getting final diff: %v", err)

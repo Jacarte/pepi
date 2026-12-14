@@ -232,8 +232,8 @@ func TestSummarizeToolsSkillsLoaded(t *testing.T) {
 	if want := []string{"grill-me", "handoff"}; got.SkillsLoaded == nil || !slices.Equal(*got.SkillsLoaded, want) {
 		t.Fatalf("skillsLoaded = %v, want %v", got.SkillsLoaded, want)
 	}
-	if empty := summarizeTools(nil); empty.SkillsLoaded == nil || len(*empty.SkillsLoaded) != 0 {
-		t.Fatal("no calls: no skill was read, so an empty list, not unknown")
+	if empty := summarizeTools(nil); empty.SkillsLoaded == nil || len(*empty.SkillsLoaded) != 0 || empty.CodegraphCalls == nil || *empty.CodegraphCalls != 0 {
+		t.Fatal("no calls: no skill was read, so an empty list, not unknown; no codegraph call, so 0")
 	}
 	captured := summarizeTools([]engine.ToolCall{{Tool: "bash", Status: "ok", SkillCapture: true}})
 	if captured.SkillsLoaded == nil || len(*captured.SkillsLoaded) != 0 {
@@ -241,18 +241,32 @@ func TestSummarizeToolsSkillsLoaded(t *testing.T) {
 	}
 }
 
+// codegraphCalls counts the codegraph_ tool calls of a run with skill capture.
+func TestSummarizeToolsCodegraphCalls(t *testing.T) {
+	got := summarizeTools([]engine.ToolCall{
+		{Tool: "codegraph_search", Status: "ok", SkillCapture: true}, {Tool: "bash", Status: "ok", SkillCapture: true},
+		{Tool: "codegraph_explore", Status: "error", SkillCapture: true}, {Tool: "mycodegraph_x", Status: "ok", SkillCapture: true},
+	})
+	if got.CodegraphCalls == nil || *got.CodegraphCalls != 2 {
+		t.Fatalf("codegraphCalls = %v, want 2", got.CodegraphCalls)
+	}
+}
+
 // Runs recorded before skill capture have calls without the marker: their skills are unknown, so
-// toolUsage omits skillsLoaded instead of saying no skill was loaded.
+// toolUsage omits skillsLoaded and codegraphCalls instead of saying no skill was loaded or no codegraph call was made.
 func TestSummarizeToolsSkillsUnknownBeforeCapture(t *testing.T) {
-	got := summarizeTools([]engine.ToolCall{{Tool: "read", Status: "ok"}, {Tool: "bash", Status: "ok"}})
+	got := summarizeTools([]engine.ToolCall{{Tool: "read", Status: "ok"}, {Tool: "codegraph_search", Status: "ok"}})
 	if got.SkillsLoaded != nil {
 		t.Fatalf("skills of a run without capture must be unknown: %v", *got.SkillsLoaded)
+	}
+	if got.CodegraphCalls != nil {
+		t.Fatalf("codegraph calls of a run without capture must be unknown: %d", *got.CodegraphCalls)
 	}
 	data, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "skillsLoaded") {
-		t.Fatalf("toolUsage must omit skillsLoaded: %s", data)
+	if strings.Contains(string(data), "skillsLoaded") || strings.Contains(string(data), "codegraphCalls") {
+		t.Fatalf("toolUsage must omit skillsLoaded and codegraphCalls: %s", data)
 	}
 }
