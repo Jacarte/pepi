@@ -7,7 +7,8 @@
     "npm:@vndv/pi-codegraph",
     "npm:pi-ketch",
     "npm:@dietrichgebert/ponytail",
-    "npm:pi-web-access"
+    "npm:pi-web-access",
+    "./packages/pi-codegraph-ensure"
   ],
   "defaultModel": "gpt-6.3-astra",
   "defaultProvider": "openai-codex",

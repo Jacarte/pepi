@@ -1,0 +1,15 @@
+{
+  "name": "pi-codegraph-ensure",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ensures a codegraph index exists and is synced for the pi session cwd.",
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/codegraph-ensure.ts"
+    ]
+  }
+}

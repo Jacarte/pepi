@@ -21,7 +21,7 @@ func TestAgentOnlyGetsSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "cd /testbed\ngit add -A\ngit write-tree > /tmp/daggervals-base-tree\n"
+	want := "cd /testbed\ngit add -A -- . ':(exclude).codegraph'\ngit write-tree > /tmp/daggervals-base-tree\n"
 	if script != want {
 		t.Fatalf("test env script:\n%s\nwant:\n%s", script, want)
 	}

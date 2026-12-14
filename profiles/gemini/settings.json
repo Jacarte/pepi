@@ -6,7 +6,8 @@
     "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:pi-ketch",
-    "npm:@dietrichgebert/ponytail"
+    "npm:@dietrichgebert/ponytail",
+    "./packages/pi-codegraph-ensure"
   ],
   "defaultModel": "gemini-3.8-flash",
   "defaultProvider": "google",

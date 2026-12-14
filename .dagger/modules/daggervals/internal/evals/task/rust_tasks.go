@@ -49,7 +49,7 @@ func (RustTask) PrepareEnv(ctx context.Context) dagger.WithContainerFunc {
 func (c RustTask) GetFinalDiff(ctx context.Context, container *dagger.Container) string {
 	diff, err := container.
 		WithWorkdir(rustWorkdir).
-		WithExec([]string{"bash", "-c", "git add -A && git diff --cached \"$(cat " + BaseTreeFile + ")\""}).
+		WithExec([]string{"bash", "-c", stageAgentWork + " && git diff --cached \"$(cat " + BaseTreeFile + ")\""}).
 		Stdout(ctx)
 	if err != nil {
 		return fmt.Sprintf("Error getting final diff: %v", err)

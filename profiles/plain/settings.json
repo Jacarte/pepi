@@ -7,7 +7,8 @@
     "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:@dietrichgebert/ponytail",
-    "npm:pi-ketch"
+    "npm:pi-ketch",
+    "./packages/pi-codegraph-ensure"
   ],
   "defaultModel": "bedrock-claude-sonnet-5-5",
   "defaultProvider": "litellm",

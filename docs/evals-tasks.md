@@ -382,6 +382,14 @@ milestones, and any run cached before milestones existed, adds nothing; a task m
 arm shows n/a. The table is informational and never changes a score. Milestone group
 summaries (mean passes over a range such as m1-m6) are not implemented.
 
+## Codegraph metric and `.codegraph`
+
+`toolUsage.codegraphCalls` counts the parent's calls to the codegraph tools (names prefixed `codegraph_`).
+It is absent for runs recorded before skill capture, because their calls are unknown, not zero. The
+`.codegraph/` index that the agent's tools create in `/testbed` is not part of the fix: the final diff,
+the base-tree snapshot and the grading workspace all exclude it, so it never shows as a changed file or
+counts against the agent.
+
 ## Architecture
 
 Components, from the command to the verdict.

@@ -194,6 +194,9 @@ type toolSummary struct {
 	// SkillsLoaded are the skills whose SKILL.md the parent read successfully, in order. Absent when
 	// the calls predate skill capture (see engine.ToolCall.SkillCapture): the skills are unknown.
 	SkillsLoaded *[]string `json:"skillsLoaded,omitempty"`
+	// CodegraphCalls counts the calls to the codegraph tools (names prefixed codegraph_). Absent
+	// for the same reason as SkillsLoaded: the calls predate skill capture, so the count is unknown.
+	CodegraphCalls *int `json:"codegraphCalls,omitempty"`
 }
 
 type toolCount struct {
@@ -220,6 +223,13 @@ func summarizeTools(calls []engine.ToolCall) toolSummary {
 	if skillsCaptured(calls) {
 		skills := engine.SkillsLoaded(calls)
 		t.SkillsLoaded = &skills
+		codegraph := 0
+		for _, c := range calls {
+			if strings.HasPrefix(c.Tool, "codegraph_") {
+				codegraph++
+			}
+		}
+		t.CodegraphCalls = &codegraph
 	}
 	for _, c := range calls {
 		t.Total++
