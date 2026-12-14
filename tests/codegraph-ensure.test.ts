@@ -16,13 +16,14 @@ esac
 exit 0
 `;
 
-function setup() {
+function setup(indexed = true) {
   const root = mkdtempSync(join(tmpdir(), "codegraph-ensure-"));
   const bin = join(root, "bin");
   const cwd = join(root, "project");
   const log = join(root, "calls.log");
   mkdirSync(bin);
   mkdirSync(cwd);
+  if (indexed) mkdirSync(join(cwd, ".codegraph"));
   writeFileSync(join(bin, "codegraph"), FAKE_CODEGRAPH);
   chmodSync(join(bin, "codegraph"), 0o755);
   const notes: Array<{ message: string; level: string }> = [];
@@ -48,12 +49,14 @@ test("sync ok runs only sync and stays silent", async () => {
   }
 });
 
-test("sync failure falls back to init with one indexing notice", async () => {
+test("sync failure falls back to init with an indexing notice and a done notice", async () => {
   const t = setup();
   try {
     await ensureCodegraph({ cwd: t.cwd, env: t.env({ FAKE_SYNC_EXIT: "1" }), notify: t.notify });
     assert.deepEqual(t.calls(), ["sync", "init"]);
-    assert.deepEqual(t.notes, [{ message: "codegraph: indexing... (up to 60s)", level: "info" }]);
+    assert.equal(t.notes.length, 2);
+    assert.deepEqual(t.notes[0], { message: "codegraph: indexing... (up to 60s)", level: "info" });
+    assert.match(t.notes[1].message, /^codegraph: indexed in \d+\.\ds$/);
   } finally {
     t.cleanup();
   }
@@ -73,7 +76,7 @@ test("failed init reports a warning and does not throw", async () => {
 test("lock held by a live process is waited out without a second init", async () => {
   const t = setup();
   const lockDir = join(t.cwd, ".codegraph");
-  mkdirSync(lockDir);
+  mkdirSync(lockDir, { recursive: true });
   const lockPath = join(lockDir, "codegraph.lock");
   writeFileSync(lockPath, String(process.pid));
   setTimeout(() => rmSync(lockPath, { force: true }), 700).unref();
@@ -91,7 +94,7 @@ test("lock held by a live process is waited out without a second init", async ()
 test("stale lock from a dead pid does not block init", async () => {
   const t = setup();
   const lockDir = join(t.cwd, ".codegraph");
-  mkdirSync(lockDir);
+  mkdirSync(lockDir, { recursive: true });
   writeFileSync(join(lockDir, "codegraph.lock"), "999999");
   try {
     await ensureCodegraph({ cwd: t.cwd, env: t.env({ FAKE_SYNC_EXIT: "1" }), notify: t.notify });
@@ -255,6 +258,49 @@ exit 0
     assert.equal(t.notes.some((note) => note.level === "warning"), false, JSON.stringify(t.notes));
     assert.equal(t.notes.some((note) => /init failed/.test(note.message)), false);
     assert.equal(existsSync(lockPath), false);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("no index of its own goes straight to init, without sync", async () => {
+  const t = setup(false);
+  try {
+    await ensureCodegraph({ cwd: t.cwd, env: t.env(), notify: t.notify });
+    assert.deepEqual(t.calls(), ["init"]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("an ancestor's index is not borrowed: git root without its own index gets init", async () => {
+  const t = setup(false);
+  try {
+    mkdirSync(join(t.root, ".codegraph")); // ancestor index, as with /tmp/.codegraph
+    await ensureCodegraph({ cwd: t.cwd, env: t.env(), notify: t.notify, deps: { gitRoot: () => t.cwd } });
+    assert.deepEqual(t.calls(), ["init"]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("a subdirectory syncs and inits at the git root", async () => {
+  const t = setup(true);
+  try {
+    const sub = join(t.cwd, "pkg");
+    mkdirSync(sub);
+    await ensureCodegraph({ cwd: sub, env: t.env(), notify: t.notify, deps: { gitRoot: () => t.cwd } });
+    assert.deepEqual(t.calls(), ["sync"]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+test("a git root that is the denylisted HOME is skipped", async () => {
+  const t = setup(false);
+  try {
+    await ensureCodegraph({ cwd: t.cwd, env: t.env({ HOME: t.cwd }), notify: t.notify, deps: { gitRoot: () => t.cwd } });
+    assert.deepEqual(t.calls(), []);
   } finally {
     t.cleanup();
   }
