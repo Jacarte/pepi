@@ -306,6 +306,8 @@ type DaggervalsEvalsOpts struct {
 	GlobalSkills *Directory
 	// Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.
 	WithoutSkill string
+	// Remove this local package from the agent's settings.json packages (the ablation arm), e.g. pi-codegraph-ensure. The run id gets @nopkg-<name>.
+	WithoutPackage string
 }
 
 func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, cacheDir *Directory, opts ...DaggervalsEvalsOpts) *DaggervalsEvalResult {
@@ -370,6 +372,10 @@ func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, ca
 		if !querybuilder.IsZeroValue(opts[i].WithoutSkill) {
 			q = q.Arg("withoutSkill", opts[i].WithoutSkill)
 		}
+		// `withoutPackage` optional argument
+		if !querybuilder.IsZeroValue(opts[i].WithoutPackage) {
+			q = q.Arg("withoutPackage", opts[i].WithoutPackage)
+		}
 	}
 	q = q.Arg("auth", auth)
 	q = q.Arg("agentEnv", agentEnv)
@@ -408,7 +414,8 @@ type DaggervalsGradeTaskOpts struct {
 
 // GradeTask grades a workspace with the hidden milestones of one task, without an agent
 // or an LLM, using the grader of the tasks suite. testbed plays the role of the agent's
-// /testbed. It returns one line per milestone ("m1-x PASS" or "m1-x FAIL: detail"), a score
+// /testbed. It returns one line per milestone ("m1-x PASS", "m1-x FAIL: detail" or
+// "<id> SKIP: graded only in evals" for skill milestones), a score
 // line and the tasks commit.
 func (r *Daggervals) GradeTask(ctx context.Context, taskName string, testbed *Directory, opts ...DaggervalsGradeTaskOpts) ([]string, error) {
 	assertNotNil("testbed", testbed)
@@ -565,6 +572,22 @@ func (r *Daggervals) RecallInjection(ctx context.Context, transcript *File, opts
 
 	q = q.Bind(&response)
 	return response, q.Execute(ctx)
+}
+
+// RecomputeMetrics rebuilds each cached run's workspace from its FinalDiff applied to the seed
+// tasks/<name>/seed of tasksRepo, computes the verbosity metrics, and returns the cache file
+// with them set (see package recompute). No agent runs. A run whose seed is missing or whose
+// diff does not apply keeps no metrics (n/a). The mutation score is not recomputed here.
+func (r *Daggervals) RecomputeMetrics(cache []*File, tasksRepo *Directory) *File {
+	assertNotNil("tasksRepo", tasksRepo)
+	q := r.query.Select("recomputeMetrics")
+	q = q.Arg("cache", cache)
+	q = q.Arg("tasksRepo", tasksRepo)
+
+	return &File{
+		query:     q,
+		refetchID: r.refetchID,
+	}
 }
 
 func (r *Daggervals) Source() *Directory {

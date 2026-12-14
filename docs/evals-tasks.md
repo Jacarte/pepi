@@ -336,6 +336,20 @@ Status: no skill task exists at the pinned tasks ref, and the harness does not y
 `skills/` folder as the staging source in CI. The `tasks-skills` shard (in `internal/evals/ci/tiers.go`)
 is therefore not added. It needs a tasks-repo bump with the `skill-<name>` tasks, plus that staging.
 
+## Codegraph hook ablation
+
+The `nohook` arm (`--without-package=pi-codegraph-ensure`, run id `@nopkg-pi-codegraph-ensure`) runs `base` without
+the local package `./packages/pi-codegraph-ensure` in the image's `settings.json`. That package is the
+`session_start` hook that initializes the codegraph index, so `nohook` measures the agent with no index built at
+session start, not without codegraph: `npm:@vndv/pi-codegraph` and its `codegraph_*` tools stay, and so do the
+MCP entries. The removal is checked in the container: exactly one matching `packages` entry must be dropped,
+or the run fails. Like the other ablations it is eval-only, and the judge keeps the package. Compare it with
+`base` on `SUITES=tasks TASKS=legacy-monolith,memory-stale-doc ARMS="base nohook" RUNS=5 ./test_all.sh`
+(see its header). The hook's index build runs inside the measured `base` run, so wall-clock differences are confounded.
+In `base` the hook blocks `session_start` for up to 60s while it initializes the index (`init`), so the time limits and
+timeouts of `base` are affected too, not only the wall clock. `codegraphCalls` counts the parent's `codegraph_*` calls
+only: calls made inside subagents are not recorded.
+
 ## Code metrics
 
 Each Go task run also reports how verbose the agent's change is. The numbers are

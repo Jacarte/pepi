@@ -78,6 +78,8 @@ type fake struct {
 	editTests int
 	memory    *engine.MemoryStats
 	mem0Calls int
+	// codegraph is the number of codegraph_ calls; they carry skill capture, so the count is known.
+	codegraph int
 	sessions  []engine.SessionOutcome
 }
 
@@ -99,6 +101,9 @@ func (f fake) outcome() engine.TaskOutcome {
 	}
 	for i := 0; i < f.mem0Calls; i++ {
 		o.ProcessStats.ToolCalls = append(o.ProcessStats.ToolCalls, engine.ToolCall{ID: "m", Tool: "mem0_memory", Status: "ok"})
+	}
+	for i := 0; i < f.codegraph; i++ {
+		o.ProcessStats.ToolCalls = append(o.ProcessStats.ToolCalls, engine.ToolCall{ID: "g", Tool: "codegraph_search", Status: "ok", SkillCapture: true})
 	}
 	o.ProcessStats.ToolCalls = append(o.ProcessStats.ToolCalls, engine.ToolCall{ID: "b", Tool: "bash", Status: "ok"})
 	o.Memory = f.memory
@@ -197,6 +202,31 @@ func TestAggregateArms(t *testing.T) {
 	joined := strings.Join(report.Notes, "\n")
 	if !strings.Contains(joined, "arm bedrock has 2 run(s)") || strings.Contains(joined, "arm plain has") {
 		t.Fatalf("notes: %v", report.Notes)
+	}
+}
+
+// codegraphCalls summarizes the calls of the runs whose calls are known: a run without capture
+// (no codegraphCalls) is left out, not counted as zero.
+func TestAggregateCodegraphCalls(t *testing.T) {
+	const task = "tasks/legacy-monolith"
+	runs := []RunInput{
+		run("base", fake{task: task, score: 1, maxScore: 1, codegraph: 4}),
+		run("base", fake{task: task, score: 1, maxScore: 1, codegraph: 2}),
+		run("nohook", fake{task: task, score: 1, maxScore: 1}),
+		run("nohook", fake{task: task, score: 1, maxScore: 1, codegraph: 1}),
+	}
+	// Strip the capture marker of the third run's calls: its count is unknown.
+	for i := range runs[2].Outcomes[0].ProcessStats.ToolCalls {
+		runs[2].Outcomes[0].ProcessStats.ToolCalls[i].SkillCapture = false
+	}
+	report := aggregateArms(runs)
+	base := findTask(t, findArm(t, report, "base"), task).CodegraphCalls
+	if base.N != 2 || *base.Median != 3 {
+		t.Fatalf("base codegraph calls: %+v", base)
+	}
+	nohook := findTask(t, findArm(t, report, "nohook"), task).CodegraphCalls
+	if nohook.N != 1 || *nohook.Median != 1 {
+		t.Fatalf("nohook codegraph calls (unknown run skipped): %+v", nohook)
 	}
 }
 

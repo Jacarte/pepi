@@ -238,13 +238,13 @@ func TestBakeRejectsAblations(t *testing.T) {
 }
 
 // The judge is not the agent under test: its copy of the setup has the flag off and no resolved
-// AGENTS.md, so its container chain takes no ablation step, while the agent's keeps them.
+// AGENTS.md, and keeps the package, so its container chain takes no ablation step, while the agent's keeps them.
 // The sentinel container is never used: applyAblations returns it unchanged for the judge.
 func TestJudgeSetupHasNoAblations(t *testing.T) {
 	rules := "# Rules\n"
 	agent := &PiSetup{Profile: "bedrock", ForceDelegation: true, ablationAgents: &rules}
 	judge := agent.WithoutAblations()
-	if judge.ForceDelegation || judge.ablationAgents != nil {
+	if judge.ForceDelegation || judge.ablationAgents != nil || judge.WithoutPackage != "" || judge.withoutPackageEntry != "" {
 		t.Fatalf("judge keeps the ablation: force=%v resolved=%v", judge.ForceDelegation, judge.ablationAgents != nil)
 	}
 	if judge.Profile != agent.Profile {
@@ -263,23 +263,29 @@ func TestJudgeSetupHasNoAblations(t *testing.T) {
 }
 
 // --without-skill and --global-skills are eval-only, and the skill to remove must be staged.
+// --without-package is eval-only too, and its name must be plain.
 func TestSkillFlagChecks(t *testing.T) {
 	for _, tt := range []struct {
-		name            string
-		force, staged   bool
-		without         string
-		bake, wantError bool
+		name                    string
+		force, staged           bool
+		without, withoutPackage string
+		bake, wantError         bool
 	}{
-		{"flags off", false, false, "", false, false},
-		{"skills staged", false, true, "", false, false},
-		{"skill removed", false, true, "grill-me", false, false},
-		{"skill removed without staged skills", false, false, "grill-me", false, true},
-		{"invalid skill name", false, true, "../grill-me", false, true},
-		{"baked skills", false, true, "", true, true},
-		{"baked without-skill", false, true, "grill-me", true, true},
+		{"flags off", false, false, "", "", false, false},
+		{"skills staged", false, true, "", "", false, false},
+		{"skill removed", false, true, "grill-me", "", false, false},
+		{"skill removed without staged skills", false, false, "grill-me", "", false, true},
+		{"invalid skill name", false, true, "../grill-me", "", false, true},
+		{"baked skills", false, true, "", "", true, true},
+		{"baked without-skill", false, true, "grill-me", "", true, true},
+		{"package removed", false, false, "", "pi-codegraph-ensure", false, false},
+		{"package removed with skills and force", true, true, "grill-me", "pi-codegraph-ensure", false, false},
+		{"baked without-package", false, false, "", "pi-codegraph-ensure", true, true},
+		{"invalid package name", false, false, "", "../pi-codegraph-ensure", false, true},
+		{"package name with a version", false, false, "", "pi-subagents@0.78.0", false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkAblationFlags(tt.force, tt.staged, tt.without, tt.bake)
+			err := checkAblationFlags(tt.force, tt.staged, tt.without, tt.withoutPackage, tt.bake)
 			if (err != nil) != tt.wantError {
 				t.Fatalf("error %v, want error %v", err, tt.wantError)
 			}
@@ -314,6 +320,107 @@ func TestSkillsChangeSetupId(t *testing.T) {
 	removed := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, SkillRunIDSuffix(true, "grill-me"))))
 	if staged == before || removed == staged {
 		t.Fatal("staged and removed skills must have their own setup ids")
+	}
+}
+
+// The package name of a settings.json entry: the folder of a local path, the package name of an
+// npm entry without its version.
+func TestPackageName(t *testing.T) {
+	for entry, want := range map[string]string{
+		"./packages/pi-codegraph-ensure": "pi-codegraph-ensure",
+		"npm:@vndv/pi-codegraph":         "pi-codegraph",
+		"npm:pi-subagents@0.78.0":        "pi-subagents",
+		"npm:@dietrichgebert/ponytail":   "ponytail",
+		"npm:pi-ketch":                   "pi-ketch",
+	} {
+		if got := packageName(entry); got != want {
+			t.Fatalf("%s: %q, want %q", entry, got, want)
+		}
+	}
+}
+
+// findPackageEntry returns the one packages entry with the name, and fails on no entry or on more
+// than one.
+func TestFindPackageEntry(t *testing.T) {
+	settings := `{"packages":["npm:pi-ketch","./packages/pi-codegraph-ensure","npm:@vndv/pi-codegraph"]}`
+	entry, err := findPackageEntry(settings, "bedrock", "pi-codegraph-ensure")
+	if err != nil || entry != "./packages/pi-codegraph-ensure" {
+		t.Fatalf("entry %q, %v", entry, err)
+	}
+	if _, err := findPackageEntry(settings, "bedrock", "pi-web-access"); err == nil {
+		t.Error("a name without an entry must fail")
+	}
+	if _, err := findPackageEntry(`{"packages":["npm:@vndv/pi-codegraph","./x/pi-codegraph"]}`, "bedrock", "pi-codegraph"); err == nil {
+		t.Error("two entries with the name must fail")
+	}
+	if _, err := findPackageEntry(`{"theme":"dark"}`, "bedrock", "pi-codegraph"); err == nil {
+		t.Error("settings without packages must fail")
+	}
+}
+
+// runWithoutPackage runs the removal on settings in a temporary file instead of the container path.
+func runWithoutPackage(t *testing.T, entry, settings string) (map[string]any, error) {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	file := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(file, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := withoutPackageCommand(entry)
+	command[2] = strings.Replace(command[2], piAgentDir+"/settings.json", file, 1)
+	if out, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, out)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result, nil
+}
+
+// The removal drops exactly the entry and keeps the other settings; it fails when the entry is
+// absent, since the arm would then not be an ablation.
+func TestWithoutPackageScript(t *testing.T) {
+	settings := `{"theme":"dark","packages":["npm:@vndv/pi-codegraph","./packages/pi-codegraph-ensure"]}`
+	out, err := runWithoutPackage(t, "./packages/pi-codegraph-ensure", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages, _ := json.Marshal(out["packages"])
+	if string(packages) != `["npm:@vndv/pi-codegraph"]` || out["theme"] != "dark" {
+		t.Fatalf("packages %s, theme %v", packages, out["theme"])
+	}
+	if _, err := runWithoutPackage(t, "./packages/pi-missing", settings); err == nil {
+		t.Error("an entry that is not in packages must fail")
+	}
+}
+
+// The package suffix names the removed package, and is empty without one.
+func TestWithoutPackageRunIDSuffix(t *testing.T) {
+	if got := WithoutPackageRunIDSuffix(""); got != "" {
+		t.Fatalf("no package: %q, want empty", got)
+	}
+	if got := WithoutPackageRunIDSuffix("pi-codegraph-ensure"); got != "@nopkg-pi-codegraph-ensure" {
+		t.Fatalf("package removed: %q", got)
+	}
+}
+
+// The setup id is unchanged without the package flag, and has its own id with it.
+func TestWithoutPackageChangesSetupId(t *testing.T) {
+	filesHash, envContent, profile := "0123abcd", "KEY=value\n", "bedrock"
+	before := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, "")))
+	if got := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, (&PiSetup{}).ablationSuffix()))); got != before {
+		t.Fatal("setup id without the package flag changed")
+	}
+	removed := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, (&PiSetup{WithoutPackage: "pi-codegraph-ensure"}).ablationSuffix())))
+	if removed == before {
+		t.Fatal("removed package must have its own setup id")
 	}
 }
 

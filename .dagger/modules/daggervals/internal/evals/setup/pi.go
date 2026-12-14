@@ -29,8 +29,13 @@ type PiSetup struct {
 	GlobalSkills *dagger.Directory
 	// WithoutSkill names the skill of GlobalSkills that is left out of the image (--without-skill).
 	WithoutSkill string
+	// WithoutPackage names the local package (its folder, e.g. pi-codegraph-ensure) whose settings.json
+	// packages entry is removed from the image (--without-package). Eval-only, like ForceDelegation.
+	WithoutPackage string
 	// ablationAgents is the AGENTS.md text Resolve computed for ForceDelegation.
 	ablationAgents *string
+	// withoutPackageEntry is the exact packages entry Resolve found for WithoutPackage.
+	withoutPackageEntry string
 }
 
 // memorySettingsScript is run by node with the mode, the base URL and the project id. On needs
@@ -57,6 +62,29 @@ if (mode === 'on') {
 }
 fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
 `
+
+// withoutPackageScript is run by node with the packages entry to remove. It removes exactly one
+// entry equal to it from the container's settings.json and fails otherwise, so the ablation
+// cannot run with the package still loaded.
+const withoutPackageScript = `
+const fs = require('fs');
+const [entry] = process.argv.slice(1);
+const file = '` + piAgentDir + `/settings.json';
+const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+const packages = settings.packages ?? [];
+const kept = packages.filter((p) => p !== entry);
+if (packages.length - kept.length !== 1) {
+  console.error(file + ': expected one packages entry ' + entry + ', removed ' + (packages.length - kept.length));
+  process.exit(1);
+}
+settings.packages = kept;
+fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+`
+
+// withoutPackageCommand is the settings rewrite of the packages entry, passed as an argument.
+func withoutPackageCommand(entry string) []string {
+	return []string{"node", "-e", withoutPackageScript, entry}
+}
 
 // memorySettingsCommand is the settings rewrite of mode, nil for memory.Untouched.
 func memorySettingsCommand(mode memory.Mode) []string {
@@ -96,6 +124,7 @@ func (c *PiSetup) Setup() dagger.WithContainerFunc {
 			// The eval-only ablation writes AGENTS.md after profile.sh; a baked image never has it.
 			container = c.applyAblations(container)
 			container = c.applySkills(container)
+			container = c.applyWithoutPackage(container)
 			// TODO install ketch
 			// TODO install herdr
 		}

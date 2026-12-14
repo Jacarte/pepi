@@ -2,7 +2,9 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -15,6 +17,7 @@ import (
 //   - --force-delegation appends the mandatory delegation section to AGENTS.md.
 //   - --global-skills stages skills at ~/.agents/skills in the eval image (one folder per skill).
 //   - --without-skill removes one of those skills from the image (the skill ablation arm).
+//   - --without-package removes one local package from the settings.json packages of the image.
 
 // piAgentDir is the agent directory in the eval container.
 const piAgentDir = "/root/.pi/agent"
@@ -29,6 +32,9 @@ const forcedDelegationSection = "## Mandatory delegation (evaluation ablation)\n
 
 // skillNamePattern matches a skill folder name: a single path element, never a path.
 var skillNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// packageNamePattern matches the name of a package, as packageName returns it: a plain name.
+var packageNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // AblationRunIDSuffix is appended to the run id: @forced with forceDelegation; empty when it is off.
 func AblationRunIDSuffix(forceDelegation bool) string {
@@ -51,6 +57,29 @@ func SkillRunIDSuffix(staged bool, withoutSkill string) string {
 	}
 }
 
+// WithoutPackageRunIDSuffix is appended to the run id for --without-package: @nopkg-<name>. Empty
+// when no package is removed.
+func WithoutPackageRunIDSuffix(withoutPackage string) string {
+	if withoutPackage == "" {
+		return ""
+	}
+	return "@nopkg-" + withoutPackage
+}
+
+// packageName is the name --without-package matches a settings.json packages entry by: the folder
+// of a local path (./packages/pi-codegraph-ensure is pi-codegraph-ensure), or the package name of
+// an npm entry without its version (npm:@vndv/pi-codegraph@1.0.0 is pi-codegraph).
+func packageName(entry string) string {
+	if strings.HasPrefix(entry, "./") || strings.HasPrefix(entry, "../") || strings.HasPrefix(entry, "/") {
+		return path.Base(strings.TrimSuffix(entry, "/"))
+	}
+	name := strings.TrimPrefix(entry, "npm:")
+	if at := strings.LastIndex(name, "@"); at > 0 {
+		name = name[:at]
+	}
+	return path.Base(name)
+}
+
 // setupIdInput is what GetSetupId hashes: the workspace files hash (with the staged skills
 // digest), the env content, the profile and the ablation suffixes. The suffixes are empty with
 // the flags off, so the input is unchanged.
@@ -59,13 +88,19 @@ func setupIdInput(filesHash, envContent, profile, ablations string) string {
 }
 
 // checkAblationFlags rejects the flags that a baked agent image (PiSetup.Bake) cannot carry, and
-// a skill to remove that is not staged or not a plain name.
-func checkAblationFlags(forceDelegation, staged bool, withoutSkill string, bake bool) error {
+// a skill to remove that is not staged or not a plain name, and a package name that is not plain.
+func checkAblationFlags(forceDelegation, staged bool, withoutSkill, withoutPackage string, bake bool) error {
 	if bake && forceDelegation {
 		return fmt.Errorf("--force-delegation is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
 	}
 	if bake && (staged || withoutSkill != "") {
 		return fmt.Errorf("--global-skills and --without-skill are eval-only: a baked agent image (PiSetup.Bake) cannot carry them")
+	}
+	if bake && withoutPackage != "" {
+		return fmt.Errorf("--without-package is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
+	}
+	if withoutPackage != "" && !packageNamePattern.MatchString(withoutPackage) {
+		return fmt.Errorf("--without-package=%q must be a package name", withoutPackage)
 	}
 	if withoutSkill != "" && !staged {
 		return fmt.Errorf("--without-skill=%s needs --global-skills: there is no skill to remove", withoutSkill)
@@ -78,12 +113,13 @@ func checkAblationFlags(forceDelegation, staged bool, withoutSkill string, bake 
 
 // validateAblations checks the flags of the setup (see checkAblationFlags).
 func (c *PiSetup) validateAblations() error {
-	return checkAblationFlags(c.ForceDelegation, c.GlobalSkills != nil, c.WithoutSkill, c.Bake)
+	return checkAblationFlags(c.ForceDelegation, c.GlobalSkills != nil, c.WithoutSkill, c.WithoutPackage, c.Bake)
 }
 
-// ablationSuffix is the run id suffix of the flags: the ablation and the skill suffixes.
+// ablationSuffix is the run id suffix of the flags: the ablation, the skill and the package suffixes.
 func (c *PiSetup) ablationSuffix() string {
-	return AblationRunIDSuffix(c.ForceDelegation) + SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill)
+	return AblationRunIDSuffix(c.ForceDelegation) + SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill) +
+		WithoutPackageRunIDSuffix(c.WithoutPackage)
 }
 
 // WithoutAblations returns a copy of the setup with the flags off and no resolved AGENTS.md. The
@@ -94,11 +130,14 @@ func (c *PiSetup) WithoutAblations() *PiSetup {
 	judge.ablationAgents = nil
 	judge.GlobalSkills = nil
 	judge.WithoutSkill = ""
+	judge.WithoutPackage = ""
+	judge.withoutPackageEntry = ""
 	return &judge
 }
 
-// Resolve checks the flags and reads AGENTS.md with the profile applied to compute the text
-// --force-delegation writes into it. It must run before Setup; Setup fails otherwise.
+// Resolve checks the flags, reads AGENTS.md with the profile applied to compute the text
+// --force-delegation writes into it, and finds the settings.json entry --without-package removes.
+// It must run before Setup; Setup fails otherwise.
 func (c *PiSetup) Resolve(ctx context.Context) error {
 	if err := c.validateAblations(); err != nil {
 		return err
@@ -113,6 +152,13 @@ func (c *PiSetup) Resolve(ctx context.Context) error {
 			return fmt.Errorf("--without-skill=%s: --global-skills has no %s/SKILL.md", c.WithoutSkill, c.WithoutSkill)
 		}
 	}
+	if c.WithoutPackage != "" {
+		entry, err := c.packageEntry(ctx)
+		if err != nil {
+			return err
+		}
+		c.withoutPackageEntry = entry
+	}
 	if !c.ForceDelegation {
 		return nil
 	}
@@ -123,6 +169,41 @@ func (c *PiSetup) Resolve(ctx context.Context) error {
 	forced := appendForcedDelegation(agents)
 	c.ablationAgents = &forced
 	return nil
+}
+
+// packageEntry is the one packages entry of the profile's settings.json that WithoutPackage names.
+// It fails when none or more than one entry has that name, so the ablation always removes one.
+func (c *PiSetup) packageEntry(ctx context.Context) (string, error) {
+	text, err := c.effectiveFile(ctx, "settings.json")
+	if err != nil {
+		return "", err
+	}
+	return findPackageEntry(text, c.Profile, c.WithoutPackage)
+}
+
+// findPackageEntry returns the one packages entry of settings.json text (of profile) whose name
+// (see packageName) is name. It fails when none or more than one entry has it.
+func findPackageEntry(settingsText, profile, name string) (string, error) {
+	var settings struct {
+		Packages []string `json:"packages"`
+	}
+	if err := json.Unmarshal([]byte(settingsText), &settings); err != nil {
+		return "", fmt.Errorf("settings.json of profile %s: %w", profile, err)
+	}
+	var found []string
+	for _, entry := range settings.Packages {
+		if packageName(entry) == name {
+			found = append(found, entry)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("--without-package=%s: profile %s has no packages entry named %s", name, profile, name)
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("--without-package=%s: profile %s has %d packages entries named %s: %q", name, profile, len(found), name, found)
+	}
 }
 
 // applyAblations writes the AGENTS.md Resolve computed into the container of an eval, after
@@ -147,6 +228,18 @@ func (c *PiSetup) applySkills(container *dagger.Container) *dagger.Container {
 		skills = skills.WithoutDirectory(c.WithoutSkill)
 	}
 	return container.WithDirectory(globalSkillsDir, skills)
+}
+
+// applyWithoutPackage removes the packages entry Resolve found from the container's settings.json,
+// after profile.sh has overlaid the profile.
+func (c *PiSetup) applyWithoutPackage(container *dagger.Container) *dagger.Container {
+	if c.WithoutPackage == "" {
+		return container
+	}
+	if c.withoutPackageEntry == "" {
+		panic("PiSetup: Resolve must run before Setup when --without-package is set")
+	}
+	return container.WithExec(withoutPackageCommand(c.withoutPackageEntry))
 }
 
 // appendForcedDelegation appends forcedDelegationSection to AGENTS.md text after a blank line.

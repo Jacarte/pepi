@@ -180,6 +180,9 @@ func (m *Daggervals) Evals(
 	// Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.
 	// +optional
 	withoutSkill string,
+	// Remove this local package from the agent's settings.json packages (the ablation arm), e.g. pi-codegraph-ensure. The run id gets @nopkg-<name>.
+	// +optional
+	withoutPackage string,
 ) (*EvalResult, error) {
 	if err := engine.ValidateRuns(runs); err != nil {
 		return nil, err
@@ -213,7 +216,7 @@ func (m *Daggervals) Evals(
 		}
 		tasks = repoSuite.Tasks
 	}
-	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, GlobalSkills: globalSkills, WithoutSkill: withoutSkill}
+	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, GlobalSkills: globalSkills, WithoutSkill: withoutSkill, WithoutPackage: withoutPackage}
 	if err := piSetup.Resolve(ctx); err != nil {
 		return nil, err
 	}
@@ -237,6 +240,7 @@ func (m *Daggervals) Evals(
 	}
 	idSuffix += setup.AblationRunIDSuffix(forceDelegation)
 	idSuffix += setup.SkillRunIDSuffix(globalSkills != nil, withoutSkill)
+	idSuffix += setup.WithoutPackageRunIDSuffix(withoutPackage)
 	idSuffix += memoryConfig.RunIDSuffix()
 
 	result := &EvalResult{Cache: cacheDir}
@@ -701,7 +705,7 @@ func (m *Daggervals) CiEvalRun(
 		}
 		repo, ref, names = tasksRepo, tasksRef, strings.Join(s.TaskNames, ",")
 	}
-	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, t.Runs, hippocampusEnv, false, "", true, false, nil, "")
+	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, t.Runs, hippocampusEnv, false, "", true, false, nil, "", "")
 	if err != nil {
 		return nil, err
 	}

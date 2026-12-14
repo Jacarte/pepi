@@ -26,7 +26,8 @@ entry has:
   Score is null for tasks without milestones; use validRuns there.
 - validRuns: runs whose oracle passed (with milestones: score equal to maxScore).
 - costUsd, wallClockSec, turns, tokens, patchLines (additions plus deletions of the agent's
-  diff), toolCalls, subagentCalls (the parent's subagent tool calls): numeric summaries with n
+  diff), toolCalls, subagentCalls (the parent's subagent tool calls), codegraphCalls (the parent's
+  codegraph_ tool calls, over the runs whose calls are known): numeric summaries with n
   (runs with the value), median, min and max. Null means unavailable, never zero. Tool counts
   are the parent session only: tools used inside subagent children are not recorded, so fewer
   parent tool calls can mean the work moved into children, not that less work was done.
