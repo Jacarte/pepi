@@ -6,14 +6,15 @@
     "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:pi-ketch",
-    "npm:@dietrichgebert/ponytail"
+    "npm:@dietrichgebert/ponytail",
+    "npm:pi-web-access"
   ],
-  "defaultModel": "gpt-6-astra",
+  "defaultModel": "gpt-6.3-astra",
   "defaultProvider": "openai-codex",
   "defaultThinkingLevel": "medium",
   "subagents": {
     "projectRootResolution": "git-root",
-    "defaultModel": "gpt-6.1-sol",
+    "defaultModel": "gpt-6.2-sol",
     "defaultProvider": "openai-codex",
     "agentOverrides": {
       "claude-code": {
@@ -23,13 +24,18 @@
         "disabled": true
       },
       "oracle": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.3-astra",
         "tools": [
           "read",
           "grep",
           "find",
           "ls",
           "bash",
+          "ketch_search",
+          "ketch_scrape",
+          "ketch_code",
+          "ketch_docs",
+          "ketch_crawl",
           "mem0_memory",
           "codegraph_search",
           "codegraph_node",
@@ -44,7 +50,8 @@
           "/Users/javcab/.pi/agent/extensions/prompt-logger.ts",
           "/Users/javcab/.pi/agent/extensions/subagent-only/hippocampus-readonly.ts",
           "/Users/javcab/.pi/agent/extensions/subagent-only/mem0-fallback.ts",
-          "/Users/javcab/.pi/agent/npm/node_modules/@vndv/pi-codegraph/extensions/codegraph.ts"
+          "/Users/javcab/.pi/agent/npm/node_modules/@vndv/pi-codegraph/extensions/codegraph.ts",
+          "/Users/javcab/.pi/agent/npm/node_modules/pi-ketch/src/index.ts"
         ],
         "thinking": "medium",
         "fast": false
@@ -80,7 +87,7 @@
         "fast": false
       },
       "researcher": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "tools": [
           "read",
           "write",
@@ -99,7 +106,7 @@
         ]
       },
       "worker": {
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6-luna",
         "tools": [
           "read",
           "grep",
@@ -125,7 +132,7 @@
           "/Users/javcab/.pi/agent/extensions/subagent-only/mem0-fallback.ts",
           "/Users/javcab/.pi/agent/npm/node_modules/@vndv/pi-codegraph/extensions/codegraph.ts"
         ],
-        "thinking": "medium",
+        "thinking": "high",
         "fast": false
       },
       "scout": {
@@ -158,7 +165,7 @@
         "fast": false
       },
       "reviewer": {
-        "model": "gpt-6-astra",
+        "model": "gpt-6.3-astra",
         "tools": [
           "read",
           "grep",
@@ -195,7 +202,7 @@
           "ketch_crawl",
           "mem0_memory"
         ],
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "thinking": "medium",
         "fast": false,
         "subagentOnlyExtensions": [
@@ -213,12 +220,12 @@
   },
   "hippocampus": {
     "enabled": true,
-    "baseUrl": "http://192.168.0.160:18000",
+    "baseUrl": "http://localhost:8000",
     "userId": "default-user",
     "autoCapture": true,
     "autoRecall": true,
     "requestTimeoutMs": 10000,
-    "recallLimit": 5,
+    "recallLimit": 8,
     "legacyUserIds": [],
     "recallLegacyCwd": true
   }

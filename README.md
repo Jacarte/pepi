@@ -127,27 +127,26 @@ LiteLLM is specific to Bedrock here; it is not required by every profile.
 Model names below are configured IDs, not a guarantee of provider availability.
 All seven tracked profiles (`codex`, `cloud`, `openai`, `bedrock`, `bedrock-sonnet`,
 `gemini`, and `plain`) set parent startup thinking to `medium`. Profiles with subagents
-also set `defaultThinking` and each enabled role's `thinking` to `medium`, so
-bundled role defaults cannot retain an old high/low setting. The plain profile
-still has no subagent configuration.
+set `defaultThinking` and enabled role `thinking` to `medium` as startup defaults,
+so bundled role defaults cannot retain old settings. The Codex worker is explicitly
+`high`, overriding that baseline. The plain profile still has no subagent configuration.
 Codex, Bedrock, and Gemini use subagent project-root resolution `git-root`.
 
 | Setting / agent | Codex model (`openai-codex`) | Codex initial effort | Bedrock model (`litellm`) | Gemini model (`google`) |
 |---|---|---|---|---|
-| Main default | `gpt-6-astra` | medium | `bedrock-claude-sonnet-5-5` | `gemini-3.8-flash` |
-| Subagent default | `gpt-6.1-sol` | medium when no role effort is set | `bedrock-claude-sonnet-5-5` | `gemini-3.8-flash` |
-| `worker` | `gpt-6.1-sol` | medium | `bedrock-claude-haiku-4-5` | `gemini-3.1-flash-lite` |
-| `oracle`, `reviewer` | `gpt-6-astra` | medium | `bedrock-claude-opus-5-5` | `gemini-3.1-pro-preview` |
+| Main default | `gpt-6.3-astra` | medium | `bedrock-claude-sonnet-5-5` | `gemini-3.8-flash` |
+| Subagent default | `gpt-6.2-sol` | medium when no role effort is set | `bedrock-claude-sonnet-5-5` | `gemini-3.8-flash` |
+| `worker` | `gpt-6-luna` | high | `bedrock-claude-haiku-4-5` | `gemini-3.1-flash-lite` |
+| `oracle`, `reviewer` | `gpt-6.3-astra` | medium | `bedrock-claude-opus-5-5` | `gemini-3.1-pro-preview` |
 | `scout` | `gpt-6-luna` | medium | `bedrock-claude-haiku-4-5` | `gemini-3.1-flash-lite` |
 | `delegate` | `gpt-6-luna` | medium | inherits subagent default | `gemini-3.1-flash-lite` |
-| `researcher`, `evidence-auditor` | `gpt-6.1-sol` | medium | inherits subagent default | `gemini-3.8-flash` (auditor inherits) |
+| `researcher`, `evidence-auditor` | `gpt-6.2-sol` | medium | inherits subagent default | `gemini-3.8-flash` (auditor inherits) |
 | `claude-code`, `claude-code-writer` | disabled | — | disabled | disabled |
 
 Codex role `thinking` settings establish the listed initial effort. A mechanical writer can use
-`model: "openai-codex/gpt-6-luna:medium"`; exploratory or coupled discovery can use
-`model: "openai-codex/gpt-6.1-sol:medium"` when needed. Regular implementation
-stays on Sol. Per-run model overrides take precedence over role pins, so use
-explicit models deliberately. For one launch, put effort in the model suffix
+`model: "openai-codex/gpt-6-luna:medium"`; scouts and workers use Luna, with workers
+at high effort by default. Per-run model overrides take precedence over role pins, so
+use explicit models deliberately. For one launch, put effort in the model suffix
 (`:low`, `:medium`, `:high`, `:xhigh`): the dispatch `thinking` field is ignored by pinned
 `pi-subagents@0.78.0`. Role-level `thinking` is supported. See the pinned
 [model settings](https://github.com/nicobailon/pi-subagents/blob/v0.78.0/docs/models.md)
@@ -202,7 +201,7 @@ if (!edit.ok) return { edit };
 
 const review = await runs.run("review-edit", {
   agent: "reviewer",
-  model: "openai-codex/gpt-6-astra:medium",
+  model: "openai-codex/gpt-6.3-astra:medium",
   context: "fresh",
   task: reviewTask
 });
@@ -212,7 +211,7 @@ return { edit, review };
 Here `mechanicalTask` and `reviewTask` are briefs supplied by the caller. Include
 exact source/scope, acceptance checks, and applicable permissions; give the reviewer the completed diff and check
 evidence. Check its actual verdict before integration or publication. For normal
-implementation use `openai-codex/gpt-6.1-sol:medium`. Any task-local model exception
+implementation use `openai-codex/gpt-6-luna:high`. Any task-local model exception
 belongs on its one named launch; later tasks select their own model and do not
 resume that child for unrelated work.
 
