@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from "node:child_process";
+import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,6 +21,8 @@ export type Notify = (message: string, level: NotifyLevel) => void;
 export interface EnsureDeps {
   spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
   exists: (path: string) => boolean;
+  /** Git toplevel of cwd, or undefined outside a repo. Each checkout/worktree owns its own index. */
+  gitRoot: (cwd: string) => string | undefined;
   /** Returns the lock file's PID text and mtime, or undefined when no lock file exists. */
   readLock: (path: string) => { pidText: string; mtimeMs: number } | undefined;
   isAlive: (pid: number) => boolean;
@@ -44,6 +46,13 @@ type RunOutcome =
 const defaultDeps: EnsureDeps = {
   spawn: nodeSpawn,
   exists: (path) => existsSync(path),
+  gitRoot: (cwd) => {
+    try {
+      return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }).toString().trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  },
   readLock: (path) => {
     try {
       if (!existsSync(path)) return undefined;
@@ -84,30 +93,38 @@ export async function ensureCodegraph(options: EnsureOptions): Promise<void> {
   if (env.CODEGRAPH_ENSURE === "0") return;
   if (!deps.exists(cwd)) return;
   if (basename(cwd) === PLACEHOLDER_CWD) return;
-  if (isDenied(cwd, env)) return;
+  // codegraph walks up to the nearest ancestor index, which would silently borrow another project's (or /tmp's).
+  // The project root is the git toplevel (cwd outside git), and it must own its index.
+  const root = deps.gitRoot(cwd) ?? cwd;
+  if (isDenied(cwd, env) || isDenied(root, env)) return;
 
   const timeoutMs = parseTimeoutMs(env.CODEGRAPH_ENSURE_TIMEOUT_MS);
   const deadline = deps.now() + timeoutMs;
   try {
-    const sync = await runCodegraph(deps, ["sync"], cwd, env, deadline);
-    if (sync.kind === "exit" && sync.code === 0) return;
-    if (sync.kind === "missing") return notify?.("codegraph: binary not found on PATH; skipping index", "warning");
-    if (sync.kind === "timeout") return notify?.("codegraph: still indexing in background", "info");
-    if (sync.kind === "error") return notify?.(`codegraph: sync failed (${sync.message})`, "warning");
+    if (deps.exists(join(root, ".codegraph"))) {
+      const sync = await runCodegraph(deps, ["sync"], root, env, deadline);
+      if (sync.kind === "exit" && sync.code === 0) return;
+      if (sync.kind === "missing") return notify?.("codegraph: binary not found on PATH; skipping index", "warning");
+      if (sync.kind === "timeout") return notify?.("codegraph: still indexing in background", "info");
+      if (sync.kind === "error") return notify?.(`codegraph: sync failed (${sync.message})`, "warning");
+    }
 
-    if (lockHeld(deps, cwd)) {
-      const cleared = await waitForLock(deps, cwd, deadline);
+    if (lockHeld(deps, root)) {
+      const cleared = await waitForLock(deps, root, deadline);
       if (!cleared) notify?.("codegraph: still indexing in background", "info");
       return;
     }
 
     notify?.(`codegraph: indexing... (up to ${Math.round(timeoutMs / 1000)}s)`, "info");
-    const init = await runCodegraph(deps, ["init"], cwd, env, deadline);
+    const startedAt = deps.now();
+    const init = await runCodegraph(deps, ["init"], root, env, deadline);
     if (init.kind === "timeout") return notify?.("codegraph: still indexing in background", "info");
-    if (init.kind === "exit" && init.code === 0) return;
+    if (init.kind === "exit" && init.code === 0) {
+      return notify?.(`codegraph: indexed in ${((deps.now() - startedAt) / 1000).toFixed(1)}s`, "info");
+    }
     // A concurrent ensure may have won the race and be building the index; its lock means this failure is expected.
-    if (lockHeld(deps, cwd)) {
-      const cleared = await waitForLock(deps, cwd, deadline);
+    if (lockHeld(deps, root)) {
+      const cleared = await waitForLock(deps, root, deadline);
       if (!cleared) notify?.("codegraph: still indexing in background", "info");
       return;
     }
