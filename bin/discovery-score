@@ -4,7 +4,7 @@
 Usage: discovery-score --arm LABEL=CACHE_FILE [--arm LABEL=CACHE_FILE ...] [--golden-dir DIR]
 
 Each CACHE_FILE is a cached run (a JSON array of task outcomes, as in evals_cache). Every entry
-is one task run; it is matched to its fixture (g1..g5) by the problem text, which the discovery
+is one task run; it is matched to its fixture (g1..g6) by the problem text, which the discovery
 prompt starts with. Ground truth is the golden.patch of the fixture: changed files are the
 `diff --git` paths and changed functions are the Go functions that contain an added or removed line,
 all non-test. The first label is the baseline of the delta column.
@@ -26,7 +26,7 @@ DEFAULT_GOLDEN = os.path.join(
     os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
     ".dagger/modules/daggervals/internal/evals/task/golang",
 )
-FIXTURES = ["g1", "g2", "g3", "g4", "g5"]
+FIXTURES = ["g1", "g2", "g3", "g4", "g5", "g6"]
 
 DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
 HUNK_CONTEXT = re.compile(r"^@@ [^@]*@@\s*(.*)$")

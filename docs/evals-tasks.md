@@ -364,7 +364,7 @@ Compare it with `base` and `nohook`: `SUITES=go TASKS=g1 ARMS="base nohook force
 
 The go-suite evals measure fixing, and an agent that greps the symbol named in the prompt passes without
 codegraph. The `discovery` suite (`--suite=discovery`, run id `@discovery`, `@only=...` with `--task-names`) asks
-the same g1..g5 problems for the files and functions to change, with no fix and no test run. The prompt is the
+the same g1..g5 problems (and g6, a Kubernetes PodGC task that only discovery runs, cloned shallow) for the files and functions to change, with no fix and no test run. The prompt is the
 problem followed by the answer format: `FILES:` (max 12), `SYMBOLS:` as `path::Function` (max 20) and `IMPACT:` as
 `path::Function` (max 20). It must not edit the repo. A run is valid when the answer has a `FILES:` section and the
 working tree is unchanged (otherwise `edited files` is the validation error).

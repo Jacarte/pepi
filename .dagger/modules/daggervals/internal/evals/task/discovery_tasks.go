@@ -5,6 +5,7 @@ import (
 	"dagger/daggervals/internal/dagger"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -26,10 +27,19 @@ const discoveryHistoryScrub = "rm -rf .git && git init -q && git add -A -f && " 
 // DiscoveryTestEnv records the base tree without applying the test patch, so the agent does
 // not see the failing tests. The golden patch is only used for scoring. It also scrubs the git
 // history of the clone, so the commits after the pinned one are not visible to the agent.
-type DiscoveryTestEnv struct{}
+type DiscoveryTestEnv struct {
+	// Shallow, when set, fetches only Repo at Commit (depth 1) instead of relying on a full clone.
+	Shallow bool
+	Repo    string
+	Commit  string
+}
 
-func (DiscoveryTestEnv) Script(ctx context.Context) (string, error) {
-	return fmt.Sprintf("cd %s\n%s\n%s\ngit write-tree > %s\n", goWorkdir, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
+func (e DiscoveryTestEnv) Script(ctx context.Context) (string, error) {
+	if !e.Shallow {
+		return fmt.Sprintf("cd %s\n%s\n%s\ngit write-tree > %s\n", goWorkdir, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
+	}
+	return fmt.Sprintf("mkdir -p %s && cd %s\ngit init -q\ngit remote add origin %s\ngit fetch -q --depth 1 origin %s\ngit checkout -q FETCH_HEAD\n%s\n%s\ngit write-tree > %s\n",
+		goWorkdir, goWorkdir, e.Repo, e.Commit, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
 }
 
 // DiscoveryOracle validates a discovery answer: the run must have printed a FILES: section and
@@ -107,15 +117,29 @@ func ValidateDiscoveryAnswer(answer string, changed []string) (bool, error) {
 	return false, fmt.Errorf("discovery answer has no FILES: section")
 }
 
+// discoveryTestEnvOf is the test env of a discovery task: shallow Go tasks fetch only their commit.
+func discoveryTestEnvOf(env Environment) DiscoveryTestEnv {
+	if g, ok := env.(GoTask); ok && g.Shallow {
+		return DiscoveryTestEnv{Shallow: true, Repo: g.Repo, Commit: g.Commit}
+	}
+	return DiscoveryTestEnv{}
+}
+
 // DiscoveryTasks are the go fixtures (GoTasks) asked for discovery instead of a fix: the same
 // repo, commit and problem, a different prompt, no test patch and no test run.
-var DiscoveryTasks = discoveryTasksOf(GoTasks)
+var DiscoveryTasks = discoveryTasksOf(append(slices.Clone(GoTasks), discoveryOnlyGoTasks...))
+
+// discoveryOnlyGoTasks are fixtures that only discovery runs, so GoTasks (the fix suite) keeps
+// its fixtures. g6 is a kubernetes task, cloned shallow at its pre-fix commit.
+var discoveryOnlyGoTasks = []FixTask{
+	shallowGoFixture("g6", "https://github.com/kubernetes/kubernetes.git", "1c18310db573bb430f2b9fd03413d1296388ed1f", "1.20.14"),
+}
 
 func discoveryTasksOf(tasks []FixTask) []FixTask {
 	out := make([]FixTask, len(tasks))
 	for i, t := range tasks {
 		t.ProblemStatement = DiscoveryPrompt(t.ProblemStatement)
-		t.TestEnv = DiscoveryTestEnv{}
+		t.TestEnv = discoveryTestEnvOf(t.Env)
 		t.Oracle = DiscoveryOracle{}
 		out[i] = t
 	}
