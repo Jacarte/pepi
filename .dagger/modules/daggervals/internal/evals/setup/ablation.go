@@ -17,6 +17,7 @@ import (
 //   - --force-delegation appends the mandatory delegation section to AGENTS.md.
 //   - --force-codegraph appends the mandatory CodeGraph discovery section to AGENTS.md.
 //   - --force-scout appends the mandatory scout discovery section to AGENTS.md.
+//   - --prebuilt-index builds the CodeGraph index of the discovery checkout before the agent starts.
 //   - --global-skills stages skills at ~/.agents/skills in the eval image (one folder per skill).
 //   - --without-skill removes one of those skills from the image (the skill ablation arm).
 //   - --without-package removes one local package from the settings.json packages of the image.
@@ -70,6 +71,14 @@ func AblationRunIDSuffix(forceDelegation, forceCodegraph, forceScout bool) strin
 	return suffix
 }
 
+// PrebuiltIndexRunIDSuffix is appended to the run id for --prebuilt-index: @prebuilt. Empty when off.
+func PrebuiltIndexRunIDSuffix(prebuiltIndex bool) string {
+	if prebuiltIndex {
+		return "@prebuilt"
+	}
+	return ""
+}
+
 // SkillRunIDSuffix is appended to the run id for the skill flags: @skills when skills are staged,
 // and @noskill-<name> too when withoutSkill names the skill left out. Empty without skills.
 func SkillRunIDSuffix(staged bool, withoutSkill string) string {
@@ -115,7 +124,7 @@ func setupIdInput(filesHash, envContent, profile, ablations string) string {
 
 // checkAblationFlags rejects the flags that a baked agent image (PiSetup.Bake) cannot carry, and
 // a skill to remove that is not staged or not a plain name, and a package name that is not plain.
-func checkAblationFlags(forceDelegation, forceCodegraph, forceScout, staged bool, withoutSkill, withoutPackage string, bake bool) error {
+func checkAblationFlags(forceDelegation, forceCodegraph, forceScout, prebuiltIndex, staged bool, withoutSkill, withoutPackage string, bake bool) error {
 	if bake && forceDelegation {
 		return fmt.Errorf("--force-delegation is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
 	}
@@ -124,6 +133,9 @@ func checkAblationFlags(forceDelegation, forceCodegraph, forceScout, staged bool
 	}
 	if bake && forceScout {
 		return fmt.Errorf("--force-scout is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
+	}
+	if bake && prebuiltIndex {
+		return fmt.Errorf("--prebuilt-index is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
 	}
 	if bake && (staged || withoutSkill != "") {
 		return fmt.Errorf("--global-skills and --without-skill are eval-only: a baked agent image (PiSetup.Bake) cannot carry them")
@@ -145,13 +157,13 @@ func checkAblationFlags(forceDelegation, forceCodegraph, forceScout, staged bool
 
 // validateAblations checks the flags of the setup (see checkAblationFlags).
 func (c *PiSetup) validateAblations() error {
-	return checkAblationFlags(c.ForceDelegation, c.ForceCodegraph, c.ForceScout, c.GlobalSkills != nil, c.WithoutSkill, c.WithoutPackage, c.Bake)
+	return checkAblationFlags(c.ForceDelegation, c.ForceCodegraph, c.ForceScout, c.PrebuiltIndex, c.GlobalSkills != nil, c.WithoutSkill, c.WithoutPackage, c.Bake)
 }
 
 // ablationSuffix is the run id suffix of the flags: the ablation, the skill and the package suffixes.
 func (c *PiSetup) ablationSuffix() string {
-	return AblationRunIDSuffix(c.ForceDelegation, c.ForceCodegraph, c.ForceScout) + SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill) +
-		WithoutPackageRunIDSuffix(c.WithoutPackage)
+	return AblationRunIDSuffix(c.ForceDelegation, c.ForceCodegraph, c.ForceScout) + PrebuiltIndexRunIDSuffix(c.PrebuiltIndex) +
+		SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill) + WithoutPackageRunIDSuffix(c.WithoutPackage)
 }
 
 // WithoutAblations returns a copy of the setup with the flags off and no resolved AGENTS.md. The
@@ -161,6 +173,7 @@ func (c *PiSetup) WithoutAblations() *PiSetup {
 	judge.ForceDelegation = false
 	judge.ForceCodegraph = false
 	judge.ForceScout = false
+	judge.PrebuiltIndex = false
 	judge.ablationAgents = nil
 	judge.GlobalSkills = nil
 	judge.WithoutSkill = ""

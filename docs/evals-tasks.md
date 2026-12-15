@@ -374,6 +374,11 @@ function recall and precision (non-test files only), IMPACT count, tokens, turns
 `SUITES=discovery TASKS=g1,g2,g3,g4,g5 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh` prints the markdown table
 in `evals_cache/discovery-score-*.md`. Run it by hand on any cached files with
 `bin/discovery-score --arm base=<file> --arm nohook=<file>`, and `bin/discovery-score --arm x=<file> --ground-truth`
+The `scoutprebuilt` arm (`--force-scout --prebuilt-index`, run id `@forcescout@prebuilt`) is `scout` with the CodeGraph
+index already built when the session starts: a `codegraph init` in `/testbed` after the checkout and history scrub, in the
+task env. It is the warm-index best case. The init runs inside the measured exec, before pi starts, so the wall clock from
+the pi process stats excludes it, but the network stats of this arm include the index build traffic.
+`--prebuilt-index` needs `--suite=discovery`, is eval-only (rejected with Bake), and the judge never runs with it.
 prints the ground truth it extracts. Wall clock is not in the cached files and is reported as n/a.
 
 ## Code metrics

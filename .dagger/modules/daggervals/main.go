@@ -183,6 +183,9 @@ func (m *Daggervals) Evals(
 	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
 	// +optional
 	forceScout bool,
+	// Build the CodeGraph index of the discovery checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery suite only. The run id gets @prebuilt.
+	// +optional
+	prebuiltIndex bool,
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
 	// +optional
 	globalSkills *dagger.Directory,
@@ -198,6 +201,9 @@ func (m *Daggervals) Evals(
 	}
 	if err := task.ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames, tasksDir != nil); err != nil {
 		return nil, err
+	}
+	if prebuiltIndex && suite != "discovery" {
+		return nil, fmt.Errorf("--prebuilt-index needs suite=discovery, got %q", suite)
 	}
 	memoryConfig, err := m.memoryConfig(ctx, hippocampusEnv, noHippocampus, hippocampusRef, memoryFixture)
 	if err != nil {
@@ -218,6 +224,14 @@ func (m *Daggervals) Evals(
 				return nil, err
 			}
 		}
+		if prebuiltIndex {
+			for i := range tasks {
+				if env, ok := tasks[i].TestEnv.(task.DiscoveryTestEnv); ok {
+					env.PrebuiltIndex = true
+					tasks[i].TestEnv = env
+				}
+			}
+		}
 	}
 	rootContainer, err := rootImage().Sync(ctx)
 	if err != nil {
@@ -234,7 +248,7 @@ func (m *Daggervals) Evals(
 		}
 		tasks = repoSuite.Tasks
 	}
-	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, ForceCodegraph: forceCodegraph, ForceScout: forceScout, GlobalSkills: globalSkills, WithoutSkill: withoutSkill, WithoutPackage: withoutPackage}
+	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, ForceCodegraph: forceCodegraph, ForceScout: forceScout, PrebuiltIndex: prebuiltIndex, GlobalSkills: globalSkills, WithoutSkill: withoutSkill, WithoutPackage: withoutPackage}
 	if err := piSetup.Resolve(ctx); err != nil {
 		return nil, err
 	}
@@ -260,6 +274,7 @@ func (m *Daggervals) Evals(
 		}
 	}
 	idSuffix += setup.AblationRunIDSuffix(forceDelegation, forceCodegraph, forceScout)
+	idSuffix += setup.PrebuiltIndexRunIDSuffix(prebuiltIndex)
 	idSuffix += setup.SkillRunIDSuffix(globalSkills != nil, withoutSkill)
 	idSuffix += setup.WithoutPackageRunIDSuffix(withoutPackage)
 	idSuffix += memoryConfig.RunIDSuffix()
@@ -742,7 +757,7 @@ func (m *Daggervals) CiEvalRun(
 		}
 		repo, ref, names = tasksRepo, tasksRef, strings.Join(s.TaskNames, ",")
 	}
-	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, nil, t.Runs, hippocampusEnv, false, "", true, false, false, false, nil, "", "")
+	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, nil, t.Runs, hippocampusEnv, false, "", true, false, false, false, false, nil, "", "")
 	if err != nil {
 		return nil, err
 	}

@@ -210,3 +210,26 @@ func TestChangedFilesScriptIgnoresExecutablesAndCodegraph(t *testing.T) {
 		}
 	}
 }
+
+// --prebuilt-index adds the codegraph init after the base tree is written; without it the test
+// env script has no init.
+func TestDiscoveryTestEnvPrebuiltIndex(t *testing.T) {
+	ctx := context.Background()
+	off, err := DiscoveryTestEnv{Shallow: true, Repo: "https://example.com/r.git", Commit: "abc"}.Script(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(off, "codegraph init") {
+		t.Fatalf("script without --prebuilt-index runs codegraph:\n%s", off)
+	}
+	on, err := DiscoveryTestEnv{Shallow: true, Repo: "https://example.com/r.git", Commit: "abc", PrebuiltIndex: true}.Script(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(on, off) || !strings.HasSuffix(on, prebuiltIndexScript) {
+		t.Fatalf("script with --prebuilt-index must be the base script plus the init:\n%s", on)
+	}
+	if !strings.Contains(on, "codegraph init "+WorkspaceDir+" ") || !strings.Contains(on, "exit 1") {
+		t.Fatalf("init step must fail the env: %s", prebuiltIndexScript)
+	}
+}

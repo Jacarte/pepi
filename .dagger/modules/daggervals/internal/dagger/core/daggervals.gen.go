@@ -308,6 +308,8 @@ type DaggervalsEvalsOpts struct {
 	ForceCodegraph bool
 	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
 	ForceScout bool
+	// Build the CodeGraph index of the discovery checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery suite only. The run id gets @prebuilt.
+	PrebuiltIndex bool
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
 	GlobalSkills *Directory
 	// Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.
@@ -381,6 +383,10 @@ func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, ca
 		// `forceScout` optional argument
 		if !querybuilder.IsZeroValue(opts[i].ForceScout) {
 			q = q.Arg("forceScout", opts[i].ForceScout)
+		}
+		// `prebuiltIndex` optional argument
+		if !querybuilder.IsZeroValue(opts[i].PrebuiltIndex) {
+			q = q.Arg("prebuiltIndex", opts[i].PrebuiltIndex)
 		}
 		// `globalSkills` optional argument
 		if !querybuilder.IsZeroValue(opts[i].GlobalSkills) {
