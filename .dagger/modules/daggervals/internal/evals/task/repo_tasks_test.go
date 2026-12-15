@@ -256,25 +256,57 @@ func TestTasksRunIDSuffix(t *testing.T) {
 	}
 }
 
+func TestTasksDirRunIDSuffix(t *testing.T) {
+	const digest = "sha256:0e17b0fe2524ffa22d5975d910a054d5ac1572de0123456789abcdef0123456789"
+	got, err := TasksDirRunIDSuffix(digest, nil)
+	if err != nil || got != "@tasks@dir-0e17b0fe2524" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = TasksDirRunIDSuffix(digest, []string{"five-modules", "legacy-monolith"})
+	if err != nil || got != "@tasks@dir-0e17b0fe2524@only=five-modules,legacy-monolith" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	got, err = TasksDirRunIDSuffix("0e17b0fe2524ffa22d5975d910a054d5ac1572de", nil)
+	if err != nil || got != "@tasks@dir-0e17b0fe2524" {
+		t.Fatalf("digest without prefix: got %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "sha256:", "sha256:0e17b0f", "sha256:0E17B0FE2524XX"} {
+		if _, err := TasksDirRunIDSuffix(bad, nil); err == nil {
+			t.Fatalf("digest %q should be rejected", bad)
+		}
+	}
+}
+
 func TestValidateTasksSuiteArgs(t *testing.T) {
 	tests := []struct {
 		name                                  string
 		suite, tasksRepo, tasksRef, taskNames string
+		hasTasksDir                           bool
 		wantErr                               string
 	}{
-		{"default suite", "", "", "", "", ""},
-		{"tasks with ref", "tasks", "", "main", "", ""},
-		{"tasks with everything", "tasks", "https://example.com/x.git", "abc", "a,b", ""},
-		{"tasks without ref", "tasks", "", "", "", "requires tasksRef"},
-		{"tasks with blank ref", "tasks", "", "  ", "", "requires tasksRef"},
-		{"tasks and go", "tasks,go", "", "main", "", "cannot be combined"},
-		{"all and tasks", "all,tasks", "", "main", "", "cannot be combined"},
-		{"tasks arguments with go suite", "go", "", "main", "", "only valid with suite=tasks"},
-		{"task names with default suite", "", "", "", "a", "only valid with suite=tasks"},
+		{"default suite", "", "", "", "", false, ""},
+		{"tasks with ref", "tasks", "", "main", "", false, ""},
+		{"tasks with repo and ref", "tasks", "https://example.com/x.git", "abc", "a,b", false, ""},
+		{"tasks with dir", "tasks", "", "", "", true, ""},
+		{"tasks with dir and task names", "tasks", "", "", "a,b", true, ""},
+		{"tasks with dir and ref", "tasks", "", "main", "", true, "tasksDir cannot be combined"},
+		{"tasks with dir and repo", "tasks", "https://example.com/x.git", "", "", true, "tasksDir cannot be combined"},
+		{"tasks without ref or dir", "tasks", "", "", "", false, "requires tasksRef"},
+		{"tasks with blank ref", "tasks", "", "  ", "", false, "requires tasksRef"},
+		{"tasks and go", "tasks,go", "", "main", "", false, "cannot be combined"},
+		{"all and tasks", "all,tasks", "", "main", "", false, "cannot be combined"},
+		{"tasks arguments with go suite", "go", "", "main", "", false, "only valid with suite=tasks"},
+		{"tasks dir with go suite", "go", "", "", "", true, "only valid with suite=tasks"},
+		{"task names with go suite", "go", "", "", "g1", false, ""},
+		{"task names with discovery suite", "discovery", "", "", "g1", false, ""},
+		{"tasks dir with discovery suite", "discovery", "", "", "", true, "only valid with suite=tasks"},
+		{"task names with all suite", "all", "", "", "g1", false, "only valid with suite=tasks, suite=go or suite=discovery"},
+		{"task names with rust suite", "rust", "", "", "r1", false, "only valid with suite=tasks, suite=go or suite=discovery"},
+		{"task names with default suite", "", "", "", "a", false, "only valid with suite=tasks, suite=go or suite=discovery"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateTasksSuiteArgs(tt.suite, tt.tasksRepo, tt.tasksRef, tt.taskNames)
+			err := ValidateTasksSuiteArgs(tt.suite, tt.tasksRepo, tt.tasksRef, tt.taskNames, tt.hasTasksDir)
 			if tt.wantErr == "" && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

@@ -3,6 +3,9 @@ package task
 import (
 	"context"
 	"dagger/daggervals/internal/dagger"
+	"fmt"
+	"slices"
+	"strings"
 )
 
 // This preinstall all that is needed
@@ -59,6 +62,9 @@ type MilestoneOracle interface {
 // 5. Run the original tests with the fix (this is the oracle) to validate the fix is correct
 
 type FixTask struct {
+	// Name is the fixture dir name (g1, r3, ...), the key of the task-names filter; empty when the suite has none.
+	Name string
+
 	GoldenPatch string
 
 	ProblemStatement string
@@ -84,4 +90,25 @@ type FixTask struct {
 
 	// MemoryFixture are memories seeded into the task's memory server before the agent starts.
 	MemoryFixture []string
+}
+
+// SelectFixTasks keeps the tasks whose Name is in names, in the order of names. Empty names keep
+// every task; an unknown name is an error that lists the valid ones.
+func SelectFixTasks(tasks []FixTask, names []string) ([]FixTask, error) {
+	if len(names) == 0 {
+		return tasks, nil
+	}
+	var available []string
+	for _, t := range tasks {
+		available = append(available, t.Name)
+	}
+	var selected []FixTask
+	for _, name := range names {
+		i := slices.IndexFunc(tasks, func(t FixTask) bool { return t.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("unknown task %q: available tasks: %s", name, strings.Join(available, ", "))
+		}
+		selected = append(selected, tasks[i])
+	}
+	return selected, nil
 }

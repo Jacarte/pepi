@@ -276,16 +276,18 @@ func (r *Daggervals) CompareRuns(ctx context.Context, files []*File, opts ...Dag
 // DaggervalsEvalsOpts contains options for Daggervals.Evals
 type DaggervalsEvalsOpts struct {
 	Fixed string
-	// Task suite to run: rust (default), go, all or tasks. tasks cannot be combined with the others.
+	// Task suite to run: rust (default), go, discovery, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery.
 	Suite string
 	// Git repo of the tasks suite (suite=tasks). Default: https://github.com/Jacarte/pepi-eval-tasks.git
 	TasksRepo string
-	// Branch or commit sha of the tasks repo; required with suite=tasks. The resolved sha is part of the run id.
+	// Branch or commit sha of the tasks repo; required with suite=tasks unless tasksDir is set. The resolved sha is part of the run id.
 	TasksRef string
-	// Comma-separated names of the tasks to run (suite=tasks). Empty means every supported task.
+	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5). Empty means every supported task.
 	TaskNames string
 	// Token to fetch a private tasks repo (suite=tasks). Unset means an anonymous clone. Only the git fetch uses it.
 	TasksToken *Secret
+	// A local checkout of the tasks repo to run instead of cloning (suite=tasks, exclusive with tasksRepo and tasksRef). The run id gets @tasks@dir-<digest> instead of the sha.
+	TasksDir *Directory
 	// How many times to run the whole eval, one after the other (1 to 20). Run i is cached as <id>-<i><suffixes>, so the runs plug into compare-runs.
 	//
 	// Default: 1
@@ -302,6 +304,10 @@ type DaggervalsEvalsOpts struct {
 	MemoryFixture bool
 	// Append the mandatory delegation section to the agent's AGENTS.md (implementation by a worker, review by a reviewer). The run id gets @forced.
 	ForceDelegation bool
+	// Append the mandatory CodeGraph discovery section to the agent's AGENTS.md (the agent must explore with codegraph before grep or read). The run id gets @forcecg. Combined with --without-package it runs without an index.
+	ForceCodegraph bool
+	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
+	ForceScout bool
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
 	GlobalSkills *Directory
 	// Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.
@@ -340,6 +346,10 @@ func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, ca
 		if !querybuilder.IsZeroValue(opts[i].TasksToken) {
 			q = q.Arg("tasksToken", opts[i].TasksToken)
 		}
+		// `tasksDir` optional argument
+		if !querybuilder.IsZeroValue(opts[i].TasksDir) {
+			q = q.Arg("tasksDir", opts[i].TasksDir)
+		}
 		// `runs` optional argument
 		if !querybuilder.IsZeroValue(opts[i].Runs) {
 			q = q.Arg("runs", opts[i].Runs)
@@ -363,6 +373,14 @@ func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, ca
 		// `forceDelegation` optional argument
 		if !querybuilder.IsZeroValue(opts[i].ForceDelegation) {
 			q = q.Arg("forceDelegation", opts[i].ForceDelegation)
+		}
+		// `forceCodegraph` optional argument
+		if !querybuilder.IsZeroValue(opts[i].ForceCodegraph) {
+			q = q.Arg("forceCodegraph", opts[i].ForceCodegraph)
+		}
+		// `forceScout` optional argument
+		if !querybuilder.IsZeroValue(opts[i].ForceScout) {
+			q = q.Arg("forceScout", opts[i].ForceScout)
 		}
 		// `globalSkills` optional argument
 		if !querybuilder.IsZeroValue(opts[i].GlobalSkills) {

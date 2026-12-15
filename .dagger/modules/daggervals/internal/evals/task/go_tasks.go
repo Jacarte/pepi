@@ -178,6 +178,7 @@ func goFixture(dir, repo, commit, goVersion string) FixTask {
 	base := "golang/" + dir + "/"
 	setup, evalTest := splitGoEvalScript(readGoOrError(base + "eval.sh"))
 	return FixTask{
+		Name:             dir,
 		ProblemStatement: readGoOrError(base + "problem.md"),
 		EvalTest:         evalTest,
 		GoldenPatch:      readGoOrError(base + "golden.patch"),
@@ -185,6 +186,15 @@ func goFixture(dir, repo, commit, goVersion string) FixTask {
 		TestEnv:          GoTestEnv{TestPatch: readGoOrError(base + "test.patch")},
 		Oracle:           GoTaskOracle{Setup: setup, EvalTest: evalTest},
 	}
+}
+
+// GoRunIDSuffix is appended after the @go suite suffix of a run id when the task filter is set.
+// Without a filter it is empty, so the run ids of the full go suite do not change.
+func GoRunIDSuffix(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "@only=" + strings.Join(names, ",")
 }
 
 // splitGoEvalScript returns the eval.sh part before the test output markers and the

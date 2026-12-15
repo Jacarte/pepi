@@ -350,6 +350,24 @@ func TasksRunIDSuffix(commitSHA string, names []string) (string, error) {
 	return suffix, nil
 }
 
+// TasksDirRunIDSuffix is the run id suffix of a tasks-suite run on a local tasks directory:
+// the first 12 hex digits of the directory's content digest, which stands in for the commit
+// sha, plus the task filter when one is set. The "dir-" prefix keeps it apart from a sha.
+func TasksDirRunIDSuffix(digest string, names []string) (string, error) {
+	hexDigest, ok := strings.CutPrefix(digest, "sha256:")
+	if !ok {
+		hexDigest = digest
+	}
+	if len(hexDigest) < 12 || strings.Trim(hexDigest, "0123456789abcdef") != "" {
+		return "", fmt.Errorf("tasks directory digest %q is not a hex digest", digest)
+	}
+	suffix := "@tasks@dir-" + hexDigest[:12]
+	if len(names) > 0 {
+		suffix += "@only=" + strings.Join(names, ",")
+	}
+	return suffix, nil
+}
+
 // TimeoutSeconds is the agent time limit of each session: the deadline for parallel tasks
 // that have one, else the session timeout, capped at MaxTaskTimeoutSeconds.
 func (s RepoTaskSpec) TimeoutSeconds() int {
@@ -376,20 +394,30 @@ func (s RepoTaskSpec) ProblemStatement() string {
 // DefaultTasksRepo is the tasks repo used when tasksRepo is empty.
 const DefaultTasksRepo = "https://github.com/Jacarte/pepi-eval-tasks.git"
 
-// ValidateTasksSuiteArgs checks the tasks-suite arguments of Evals: suite=tasks is only
-// valid alone and needs tasksRef, and the other suites reject the tasks arguments.
-func ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames string) error {
+// ValidateTasksSuiteArgs checks the tasks-suite arguments of Evals. suite=tasks is only valid
+// alone and needs either tasksRef or a local tasks directory, never both; the other suites
+// reject the tasks arguments, tasksDir included.
+func ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames string, hasTasksDir bool) error {
 	if suite != "tasks" {
 		if strings.Contains(suite, "tasks") {
 			return fmt.Errorf("suite %q: tasks cannot be combined with other suites, use suite=tasks alone", suite)
 		}
-		if tasksRepo != "" || tasksRef != "" || taskNames != "" {
-			return errors.New("tasksRepo, tasksRef and taskNames are only valid with suite=tasks")
+		if tasksRepo != "" || tasksRef != "" || hasTasksDir {
+			return errors.New("tasksRepo, tasksRef and tasksDir are only valid with suite=tasks")
+		}
+		if taskNames != "" && suite != "go" && suite != "discovery" {
+			return errors.New("taskNames is only valid with suite=tasks, suite=go or suite=discovery")
+		}
+		return nil
+	}
+	if hasTasksDir {
+		if tasksRepo != "" || tasksRef != "" {
+			return errors.New("tasksDir cannot be combined with tasksRepo or tasksRef")
 		}
 		return nil
 	}
 	if strings.TrimSpace(tasksRef) == "" {
-		return errors.New("suite=tasks requires tasksRef (a branch or commit sha of the tasks repo)")
+		return errors.New("suite=tasks requires tasksRef (a branch or commit sha of the tasks repo) or tasksDir")
 	}
 	return nil
 }

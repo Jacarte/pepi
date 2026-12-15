@@ -15,6 +15,8 @@ import (
 // setup id are the ones without the flags.
 //
 //   - --force-delegation appends the mandatory delegation section to AGENTS.md.
+//   - --force-codegraph appends the mandatory CodeGraph discovery section to AGENTS.md.
+//   - --force-scout appends the mandatory scout discovery section to AGENTS.md.
 //   - --global-skills stages skills at ~/.agents/skills in the eval image (one folder per skill).
 //   - --without-skill removes one of those skills from the image (the skill ablation arm).
 //   - --without-package removes one local package from the settings.json packages of the image.
@@ -30,18 +32,42 @@ const forcedDelegationSection = "## Mandatory delegation (evaluation ablation)\n
 	"For any task that edits code, the parent must delegate the implementation to a `worker` subagent " +
 	"and have a `reviewer` subagent check the result before finishing. The final report must say that both happened.\n"
 
+// forcedCodegraphSection is appended to AGENTS.md by --force-codegraph.
+const forcedCodegraphSection = "## Mandatory: CodeGraph discovery (eval)\n\n" +
+	"The repo has a CodeGraph index at its git root. BEFORE any grep, find, cat, ls -R or read of source files " +
+	"you MUST call codegraph_explore (or codegraph_search) for the task area, then use codegraph_node, " +
+	"codegraph_callers, codegraph_callees or codegraph_impact for symbol details and call paths. Use bash/grep " +
+	"only for literal text and to read exact lines right before editing. If a codegraph call fails, report the " +
+	"error and continue with bash.\n"
+
+// forcedScoutSection is appended to AGENTS.md by --force-scout. It is the scout arm: the parent
+// delegates discovery to the scout subagent, which must start with the codegraph tools.
+const forcedScoutSection = "## Mandatory: scout discovery (eval)\n\n" +
+	"Before exploring the repository yourself you MUST delegate discovery to the `scout` subagent " +
+	"(subagent tool, agent scout) with the full task text. Tell scout to use the codegraph_* tools first: " +
+	"the repo has a CodeGraph index at its git root. Base your answer on the scout handoff. Do not grep or " +
+	"read the repo yourself except to verify specific lines.\n"
+
 // skillNamePattern matches a skill folder name: a single path element, never a path.
 var skillNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // packageNamePattern matches the name of a package, as packageName returns it: a plain name.
 var packageNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
-// AblationRunIDSuffix is appended to the run id: @forced with forceDelegation; empty when it is off.
-func AblationRunIDSuffix(forceDelegation bool) string {
+// AblationRunIDSuffix is appended to the run id: @forced with forceDelegation, @forcecg with
+// forceCodegraph and @forcescout with forceScout, in that order; empty when all are off.
+func AblationRunIDSuffix(forceDelegation, forceCodegraph, forceScout bool) string {
+	suffix := ""
 	if forceDelegation {
-		return "@forced"
+		suffix += "@forced"
 	}
-	return ""
+	if forceCodegraph {
+		suffix += "@forcecg"
+	}
+	if forceScout {
+		suffix += "@forcescout"
+	}
+	return suffix
 }
 
 // SkillRunIDSuffix is appended to the run id for the skill flags: @skills when skills are staged,
@@ -89,9 +115,15 @@ func setupIdInput(filesHash, envContent, profile, ablations string) string {
 
 // checkAblationFlags rejects the flags that a baked agent image (PiSetup.Bake) cannot carry, and
 // a skill to remove that is not staged or not a plain name, and a package name that is not plain.
-func checkAblationFlags(forceDelegation, staged bool, withoutSkill, withoutPackage string, bake bool) error {
+func checkAblationFlags(forceDelegation, forceCodegraph, forceScout, staged bool, withoutSkill, withoutPackage string, bake bool) error {
 	if bake && forceDelegation {
 		return fmt.Errorf("--force-delegation is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
+	}
+	if bake && forceCodegraph {
+		return fmt.Errorf("--force-codegraph is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
+	}
+	if bake && forceScout {
+		return fmt.Errorf("--force-scout is eval-only: a baked agent image (PiSetup.Bake) cannot carry it")
 	}
 	if bake && (staged || withoutSkill != "") {
 		return fmt.Errorf("--global-skills and --without-skill are eval-only: a baked agent image (PiSetup.Bake) cannot carry them")
@@ -113,12 +145,12 @@ func checkAblationFlags(forceDelegation, staged bool, withoutSkill, withoutPacka
 
 // validateAblations checks the flags of the setup (see checkAblationFlags).
 func (c *PiSetup) validateAblations() error {
-	return checkAblationFlags(c.ForceDelegation, c.GlobalSkills != nil, c.WithoutSkill, c.WithoutPackage, c.Bake)
+	return checkAblationFlags(c.ForceDelegation, c.ForceCodegraph, c.ForceScout, c.GlobalSkills != nil, c.WithoutSkill, c.WithoutPackage, c.Bake)
 }
 
 // ablationSuffix is the run id suffix of the flags: the ablation, the skill and the package suffixes.
 func (c *PiSetup) ablationSuffix() string {
-	return AblationRunIDSuffix(c.ForceDelegation) + SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill) +
+	return AblationRunIDSuffix(c.ForceDelegation, c.ForceCodegraph, c.ForceScout) + SkillRunIDSuffix(c.GlobalSkills != nil, c.WithoutSkill) +
 		WithoutPackageRunIDSuffix(c.WithoutPackage)
 }
 
@@ -127,6 +159,8 @@ func (c *PiSetup) ablationSuffix() string {
 func (c *PiSetup) WithoutAblations() *PiSetup {
 	judge := *c
 	judge.ForceDelegation = false
+	judge.ForceCodegraph = false
+	judge.ForceScout = false
 	judge.ablationAgents = nil
 	judge.GlobalSkills = nil
 	judge.WithoutSkill = ""
@@ -159,15 +193,23 @@ func (c *PiSetup) Resolve(ctx context.Context) error {
 		}
 		c.withoutPackageEntry = entry
 	}
-	if !c.ForceDelegation {
+	if !c.ForceDelegation && !c.ForceCodegraph && !c.ForceScout {
 		return nil
 	}
 	agents, err := c.effectiveFile(ctx, "AGENTS.md")
 	if err != nil {
 		return err
 	}
-	forced := appendForcedDelegation(agents)
-	c.ablationAgents = &forced
+	if c.ForceDelegation {
+		agents = appendForcedDelegation(agents)
+	}
+	if c.ForceCodegraph {
+		agents = appendSection(agents, forcedCodegraphSection)
+	}
+	if c.ForceScout {
+		agents = appendSection(agents, forcedScoutSection)
+	}
+	c.ablationAgents = &agents
 	return nil
 }
 
@@ -209,7 +251,7 @@ func findPackageEntry(settingsText, profile, name string) (string, error) {
 // applyAblations writes the AGENTS.md Resolve computed into the container of an eval, after
 // profile.sh has applied the profile.
 func (c *PiSetup) applyAblations(container *dagger.Container) *dagger.Container {
-	if !c.ForceDelegation {
+	if !c.ForceDelegation && !c.ForceCodegraph && !c.ForceScout {
 		return container
 	}
 	if c.ablationAgents == nil {
@@ -244,6 +286,11 @@ func (c *PiSetup) applyWithoutPackage(container *dagger.Container) *dagger.Conta
 
 // appendForcedDelegation appends forcedDelegationSection to AGENTS.md text after a blank line.
 func appendForcedDelegation(text string) string {
+	return appendSection(text, forcedDelegationSection)
+}
+
+// appendSection appends section to AGENTS.md text after a blank line.
+func appendSection(text, section string) string {
 	base := text
 	if base != "" && !strings.HasSuffix(base, "\n") {
 		base += "\n"
@@ -251,7 +298,7 @@ func appendForcedDelegation(text string) string {
 	if base != "" {
 		base += "\n"
 	}
-	return base + forcedDelegationSection
+	return base + section
 }
 
 // effectiveFile is the text of an agent file as profile.sh leaves it: the profile's file when the

@@ -71,7 +71,7 @@ function readProcess(pid, ticksPerSecond) {
   };
 }
 
-class Collector {
+export class Collector {
   constructor() {
     this.pid = process.pid;
     this.ticks = null;
@@ -79,6 +79,9 @@ class Collector {
     this.background = new Map();
     this.warnings = new Set();
     this.toolCalls = [];
+    this.childToolCalls = [];
+    // Child session files by path, read once at capture end: pi-subagents writes them while the child runs.
+    this.childSessions = new Map();
     this.readSkills = new Map();
   }
 
@@ -166,6 +169,7 @@ class Collector {
     child.status = terminal(event.state) ? event.state : event.success ? 'completed' : 'failed';
     // A detached completion has no usage payload. Only read its explicit session,
     // and exclude pre-run fork history; never search for a newest session file.
+    if (typeof event.sessionFile === 'string') this.childSessions.set(event.sessionFile, child.agent);
     if (child.startedAt !== null && typeof event.sessionFile === 'string') {
       try {
         const entries = fs.readFileSync(event.sessionFile, 'utf8').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
@@ -175,6 +179,30 @@ class Collector {
         }));
         child.usageSource = 'child-session/time-window';
       } catch { this.warnings.add('Detached child session usage unavailable.'); }
+    }
+  }
+
+  // Tool calls made inside a foreground child, read from its session file. Metadata only (name,
+  // id, error flag); kept apart from the parent's toolCalls so the parent numbers do not change.
+  childCalls(sessionFile, agent) {
+    let entries;
+    try {
+      entries = fs.readFileSync(sessionFile, 'utf8').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+    } catch { this.warnings.add('Child session tool calls unavailable.'); return; }
+    const errors = new Set();
+    for (const entry of entries) {
+      if (entry.type === 'message' && entry.message?.role === 'toolResult' && entry.message.isError) errors.add(entry.message.toolCallId);
+    }
+    for (const entry of entries) {
+      if (entry.type !== 'message' || entry.message?.role !== 'assistant' || !Array.isArray(entry.message.content)) continue;
+      for (const block of entry.message.content) {
+        if (block?.type !== 'toolCall' || !identity(block.name) || !identity(block.id)) continue;
+        if (this.childToolCalls.length >= MAX_TOOL_CALLS) { this.warnings.add(`Child tool calls beyond ${MAX_TOOL_CALLS} were not recorded.`); return; }
+        this.childToolCalls.push({
+          id: block.id, tool: block.name, status: errors.has(block.id) ? 'error' : 'ok', durationMs: null,
+          nested: true, agent: identity(agent), skillCapture: false,
+        });
+      }
     }
   }
 
@@ -232,6 +260,8 @@ class Collector {
         child.endedAt = number(step.endedAt);
         child.durationMs = child.startedAt !== null && child.endedAt !== null ? Math.max(0, child.endedAt - child.startedAt) : number(step.durationMs);
         child.timingSource = 'async-status';
+        // The status step can name its session file before the child writes it, so it is read at capture end.
+        if (typeof step.sessionFile === 'string') this.childSessions.set(step.sessionFile, child.agent);
         if (!child.usage || child.usageSource === 'async-status/partial') {
           child.usage = {
             turns: number(step.turnCount), input: number(step.tokens?.input), output: number(step.tokens?.output),
@@ -245,6 +275,7 @@ class Collector {
 
   records(usage, resource, startedAt, endedAt, exitCode, parentModel = null) {
     this.poll(true);
+    for (const [sessionFile, agent] of this.childSessions) this.childCalls(sessionFile, agent);
     const records = [{ type: 'agent', agentType: 'parent', role: 'parent', agentStats: usage, instance: {
       id: 'parent', agent: 'parent', model: parentModel, mode: 'parent', status: exitCode === 0 ? 'exited' : 'failed', startedAt: iso(startedAt), endedAt: iso(endedAt),
       durationMs: Math.max(0, endedAt - startedAt), timingSource: 'process-uptime/exit', processId: 'parent',
@@ -260,8 +291,9 @@ class Collector {
       if (run.resource.pid !== this.pid) records.push({ type: 'background_process', process: run.resource });
     }
     for (const call of this.toolCalls) records.push({ type: 'tool_call', toolCall: call });
+    for (const call of this.childToolCalls) records.push({ type: 'tool_call', toolCall: call });
     for (const message of [
-      'Tool calls are the parent session only; calls made inside subagent children are not captured.',
+      'Tool calls of foreground subagent children are recorded with nested=true and agent; async children and their durations are not captured.',
       'Foreground CPU/memory is included in the parent process, not attributable per child.',
       'Foreground start/end may be derived from observed progress and reported duration, not OS lifecycle timestamps.',
       'Null fields are unavailable; unfinished children have no end timestamp. Async cache usage is not recorded by status.json.',

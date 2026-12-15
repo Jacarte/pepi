@@ -29,8 +29,9 @@ entry has:
   diff), toolCalls, subagentCalls (the parent's subagent tool calls), codegraphCalls (the parent's
   codegraph_ tool calls, over the runs whose calls are known): numeric summaries with n
   (runs with the value), median, min and max. Null means unavailable, never zero. Tool counts
-  are the parent session only: tools used inside subagent children are not recorded, so fewer
-  parent tool calls can mean the work moved into children, not that less work was done.
+  are the parent session only: tools used inside subagent children are counted apart
+  (codegraphCallsChildren, subagentCallsChildren), so fewer parent tool calls can mean the work
+  moved into children, not that less work was done.
 - testFilesEditedMax: the most test files any run edited (an integrity concern).
 - runsDelegated (runs with at least one child agent), runsWithSubagentCall (runs where the
   parent called the subagent tool).
