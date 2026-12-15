@@ -186,6 +186,74 @@ class ScoreEntryTest(unittest.TestCase):
         self.assertTrue(ds.score_entry(entry, self.fixture)["edited"])
 
 
+def instance(role, agent, started, ended, duration_ms=None):
+    inst = {"agent": agent, "id": f"{role}-{agent}", "timingSource": "process-uptime/exit", "startedAt": started, "endedAt": ended}
+    if duration_ms is not None:
+        inst["durationMs"] = duration_ms
+    return inst
+
+
+class WallClockTest(unittest.TestCase):
+    def test_parent_and_async_child_overlap_spans_earliest_start_to_latest_end(self):
+        # Shape of a cached forcescout run: the async scout child starts and ends inside the parent's span.
+        ps = {
+            "groups": [
+                {"role": "parent", "agentType": "parent", "instances": [
+                    instance("parent", "parent", "2026-12-14T21:02:04.234Z", "2026-12-14T21:03:55.551Z", 111316.875)]},
+                {"role": "child", "instances": [
+                    instance("child", "scout", "2026-12-14T21:02:57.034Z", "2026-12-14T21:03:49.204Z", 52170.0)]},
+            ],
+            "toolCalls": [],
+        }
+        self.assertAlmostEqual(ds.wall_clock_s(ps), 111.317, places=3)
+
+    def test_child_running_past_parent_end_extends_the_span(self):
+        ps = {
+            "groups": [
+                {"role": "parent", "instances": [instance("parent", "parent", "2026-12-14T10:00:00.000Z", "2026-12-14T10:01:00.000Z", 60000)]},
+                {"role": "child", "instances": [instance("child", "scout", "2026-12-14T10:00:30.000Z", "2026-12-14T10:02:30.500Z")]},
+            ],
+        }
+        self.assertAlmostEqual(ds.wall_clock_s(ps), 150.5)
+
+    def test_nested_children_across_groups_are_all_counted(self):
+        ps = {
+            "groups": [
+                {"role": "parent", "instances": [instance("parent", "parent", "2026-12-14T10:00:00.000Z", "2026-12-14T10:00:10.000Z", 10000)]},
+                {"role": "child", "instances": [instance("child", "scout", "2026-12-14T10:00:02.000Z", "2026-12-14T10:00:05.000Z")]},
+                {"role": "grandchild", "instances": [instance("grandchild", "scout", "2026-12-14T10:00:04.000Z", "2026-12-14T10:00:40.000Z")]},
+            ],
+        }
+        self.assertAlmostEqual(ds.wall_clock_s(ps), 40.0)
+
+    def test_offset_timestamps_are_compared_as_instants(self):
+        ps = {"groups": [{"role": "parent", "instances": [
+            instance("parent", "parent", "2026-12-14T12:00:00.000+01:00", "2026-12-14T11:00:30.000Z")]}]}
+        self.assertAlmostEqual(ds.wall_clock_s(ps), 30.0)
+
+    def test_falls_back_to_parent_duration_without_timestamps(self):
+        ps = {"groups": [{"role": "parent", "instances": [
+            {"agent": "parent", "id": "parent", "durationMs": 42500.0, "timingSource": "process-uptime/exit"}]}]}
+        self.assertEqual(ds.wall_clock_s(ps), 42.5)
+
+    def test_unparsable_timestamps_fall_back_to_parent_duration(self):
+        ps = {"groups": [{"role": "parent", "instances": [
+            instance("parent", "parent", "not-a-time", "2026-12-14T10:00:00.000Z", 8000)]}]}
+        self.assertEqual(ds.wall_clock_s(ps), 8.0)
+
+    def test_n_a_only_when_no_timing_at_all(self):
+        self.assertIsNone(ds.wall_clock_s({"groups": [{"role": "parent", "instances": [{"agent": "parent", "id": "parent"}]}]}))
+        self.assertIsNone(ds.wall_clock_s({}))
+        self.assertIsNone(ds.wall_clock_s(None))
+
+    def test_score_entry_carries_wall_clock(self):
+        fixture = {"problem": PROBLEM, "files": {"pkg/a.go"}, "funcs": set(), "test_files": set()}
+        entry = run_entry(PROBLEM, "FILES:\npkg/a.go\n")
+        entry["ProcessStats"]["groups"] = [{"role": "parent", "instances": [
+            instance("parent", "parent", "2026-12-14T21:02:04.234Z", "2026-12-14T21:03:55.551Z", 111316.875)]}]
+        self.assertAlmostEqual(ds.score_entry(entry, fixture)["wall_s"], 111.317, places=3)
+
+
 class CliTest(unittest.TestCase):
     def test_arms_table_and_fixture_mapping(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -206,6 +274,30 @@ class CliTest(unittest.TestCase):
             self.assertIn("| file recall | 1.00 (1.00-1.00) | 1.00 (1.00-1.00) |", out)
             self.assertIn("| IMPACT entries | 0.0 (0.0-0.0) | 1.0 (1.0-1.0) |", out)
             self.assertIn("| arm | file | task |", out)
+            self.assertNotIn("not in the cached files", out)
+
+    def test_wall_clock_row_and_per_run_column(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            golden_dir = os.path.join(tmp, "golang")
+            write_fixture(golden_dir, "g1", PROBLEM, GOLDEN)
+            files = []
+            for label, secs in (("base", 60), ("forcescout", 90)):
+                entry = run_entry(PROBLEM, "FILES:\npkg/a.go\n")
+                entry["ProcessStats"]["groups"] = [{"role": "parent", "instances": [
+                    instance("parent", "parent", "2026-12-14T10:00:00.000Z", f"2026-12-14T10:{secs // 60:02d}:{secs % 60:02d}.000Z")]}]
+                path = os.path.join(tmp, f"{label}-1@discovery")
+                with open(path, "w") as f:
+                    json.dump([entry], f)
+                files.append((label, path))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                ds.main(["--golden-dir", golden_dir, "--arm", f"base={files[0][1]}", "--arm", f"forcescout={files[1][1]}"])
+            out = buf.getvalue()
+            self.assertIn("| wall clock s | 60.0 (60.0-60.0) | 90.0 (90.0-90.0) | +30.0 |", out)
+            self.assertIn("| arm | file | task | file R/P | sym R/P | IMPACT | tokens | wall s |", out)
+            self.assertIn("| base | base-1@discovery | g1 | 1.00/1.00 | 0.00/0.00 | 0 |", out.split("| arm | file")[1])
+            self.assertIn("| 60.0 |", out)
+            self.assertIn("| 90.0 |", out)
 
     def test_ground_truth_mode_lists_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:

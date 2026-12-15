@@ -16,6 +16,7 @@ as the Go validator (discovery_tasks.go): optional `#`, `-`, `*` or backticks be
 backticks or spaces before the colon.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -170,6 +171,35 @@ def split_symbol(item):
     return path.strip(), ident[0]
 
 
+def parse_time(text):
+    """RFC 3339 timestamp (Z or offset, fractions allowed) -> aware datetime, None when unparsable."""
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def wall_clock_s(process_stats):
+    """Run wall clock in seconds, as the llm-judge computes it: earliest startedAt to latest endedAt
+    over all instances (nested scout children included, async ones too). Without any usable
+    timestamp pair, the parent's durationMs. None when neither is present."""
+    first = last = None
+    parent_ms = None
+    for group in (process_stats or {}).get("groups") or []:
+        for inst in group.get("instances") or []:
+            if group.get("role") == "parent" and inst.get("durationMs") is not None:
+                parent_ms = float(inst["durationMs"])
+            start = parse_time(inst.get("startedAt") or "")
+            end = parse_time(inst.get("endedAt") or "")
+            if start is None or end is None:
+                continue
+            first = start if first is None or start < first else first
+            last = end if last is None or end > last else last
+    if first is not None and last >= first:
+        return (last - first).total_seconds()
+    return parent_ms / 1000 if parent_ms is not None else None
+
+
 def score_entry(entry, fixture):
     answer = parse_answer(entry.get("Output") or "")
     usage = (entry.get("AgentStats") or {})
@@ -184,7 +214,7 @@ def score_entry(entry, fixture):
         "tokens": sum(int(usage.get(k) or 0) for k in ("cacheRead", "input", "output")),
         "turns": int(usage.get("turns") or 0),
         "cost_usd": float(usage.get("cost_usd") or 0.0),
-        "wall_s": None,
+        "wall_s": wall_clock_s(entry.get("ProcessStats")),
         "codegraph_calls": sum(1 for t in tools if t.startswith("codegraph_")),
         "subagent_calls": sum(1 for t in tools if t == "subagent"),
         "codegraph_calls_children": sum(1 for t in child_tools if t.startswith("codegraph_")),
@@ -223,6 +253,7 @@ METRICS = [
     ("tokens (cacheRead+input+output)", "tokens", "{:,.0f}"),
     ("turns", "turns", "{:.1f}"),
     ("cost_usd", "cost_usd", "{:.3f}"),
+    ("wall clock s", "wall_s", "{:.1f}"),
     ("subagent calls (parent)", "subagent_calls", "{:.1f}"),
     ("codegraph_* calls (parent)", "codegraph_calls", "{:.1f}"),
     ("codegraph_* calls (children)", "codegraph_calls_children", "{:.1f}"),
@@ -311,17 +342,16 @@ def main(argv=None):
                 deltas.append("n/a")
         print(f"| {label_} | " + " | ".join(cells) + " | " + " | ".join(deltas) + " |")
     print()
-    print("wall clock: not in the cached files (n/a). Per task-run:")
-    print()
-    print("| arm | file | task | file R/P | sym R/P | IMPACT | tokens | codegraph | bash | answer |")
-    print("|---|---|---|---|---|---|---|---|---|---|")
+    print("| arm | file | task | file R/P | sym R/P | IMPACT | tokens | wall s | codegraph | bash | answer |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
     for label in order:
         for fname, name, m in arms[label]:
+            wall = "n/a" if m["wall_s"] is None else f"{m['wall_s']:.1f}"
             if not m["answer"]:
-                print(f"| {label} | {fname} | {name} | - | - | - | {m['tokens']} | {m['codegraph_calls']} | {m['bash_calls']} | no FILES: |")
+                print(f"| {label} | {fname} | {name} | - | - | - | {m['tokens']} | {wall} | {m['codegraph_calls']} | {m['bash_calls']} | no FILES: |")
                 continue
             print(f"| {label} | {fname} | {name} | {m['file_recall']:.2f}/{m['file_precision']:.2f} | "
-                  f"{m['sym_recall']:.2f}/{m['sym_precision']:.2f} | {m['impact_count']} | {m['tokens']} | "
+                  f"{m['sym_recall']:.2f}/{m['sym_precision']:.2f} | {m['impact_count']} | {m['tokens']} | {wall} | "
                   f"{m['codegraph_calls']} | {m['bash_calls']} | yes |")
     return 0
 
