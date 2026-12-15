@@ -19,6 +19,8 @@ type GoTask struct {
 	Repo      string
 	Commit    string
 	GoVersion string
+	// Shallow skips the full clone: the discovery test env fetches only Commit (depth 1).
+	Shallow bool
 }
 
 func (c GoTask) GetRepo() string   { return c.Repo }
@@ -75,6 +77,9 @@ func (c GoTask) withGoToolchain(container *dagger.Container) *dagger.Container {
 // The failing tests are applied later by GoTestEnv, inside the measured exec.
 func (c GoTask) PrepareEnvForTesting(ctx context.Context) dagger.WithContainerFunc {
 	return func(container *dagger.Container) *dagger.Container {
+		if c.Shallow {
+			return c.withGoToolchain(container)
+		}
 		return c.withGoToolchain(container).
 			WithExec([]string{"git", "clone", c.Repo, goWorkdir}).
 			WithWorkdir(goWorkdir).
@@ -186,6 +191,16 @@ func goFixture(dir, repo, commit, goVersion string) FixTask {
 		TestEnv:          GoTestEnv{TestPatch: readGoOrError(base + "test.patch")},
 		Oracle:           GoTaskOracle{Setup: setup, EvalTest: evalTest},
 	}
+}
+
+// shallowGoFixture is goFixture for a repo too large to clone: the discovery test env fetches
+// only the pinned commit.
+func shallowGoFixture(dir, repo, commit, goVersion string) FixTask {
+	t := goFixture(dir, repo, commit, goVersion)
+	env := t.Env.(GoTask)
+	env.Shallow = true
+	t.Env = env
+	return t
 }
 
 // GoRunIDSuffix is appended after the @go suite suffix of a run id when the task filter is set.

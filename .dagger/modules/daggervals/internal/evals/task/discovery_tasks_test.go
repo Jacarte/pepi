@@ -20,10 +20,14 @@ func TestDiscoveryPromptKeepsProblemThenInstruction(t *testing.T) {
 }
 
 func TestDiscoveryTasksWrapGoFixtures(t *testing.T) {
-	if len(DiscoveryTasks) != len(GoTasks) {
-		t.Fatalf("got %d discovery tasks, want %d", len(DiscoveryTasks), len(GoTasks))
+	names := taskNames(DiscoveryTasks)
+	if want := "g1, g2, g3, g4, g5, g6"; strings.Join(names, ", ") != want {
+		t.Fatalf("discovery tasks are %s, want %s", strings.Join(names, ", "), want)
 	}
 	for i, tk := range DiscoveryTasks {
+		if i >= len(GoTasks) {
+			continue
+		}
 		if tk.Name != GoTasks[i].Name || tk.GoldenPatch != GoTasks[i].GoldenPatch {
 			t.Errorf("task %d: name or golden patch differs from the go fixture", i)
 		}
@@ -125,12 +129,75 @@ func TestGoTestEnvDoesNotScrubGitHistory(t *testing.T) {
 }
 
 func TestDiscoveryTasksUseNoTestPatchButKeepGoldenPatch(t *testing.T) {
-	for i, tk := range DiscoveryTasks {
+	for _, tk := range DiscoveryTasks {
 		if _, ok := tk.TestEnv.(DiscoveryTestEnv); !ok {
 			t.Errorf("%s: TestEnv is %T, want DiscoveryTestEnv", tk.Name, tk.TestEnv)
 		}
-		if tk.GoldenPatch != GoTasks[i].GoldenPatch || tk.GoldenPatch == "" {
+		if tk.GoldenPatch == "" {
 			t.Errorf("%s: golden patch must be kept for scoring", tk.Name)
+		}
+	}
+}
+
+func taskNames(tasks []FixTask) []string {
+	var names []string
+	for _, tk := range tasks {
+		names = append(names, tk.Name)
+	}
+	return names
+}
+
+func TestGoSuiteStaysG1ToG5WhileDiscoveryAddsG6(t *testing.T) {
+	if got, want := strings.Join(taskNames(GoTasks), ", "), "g1, g2, g3, g4, g5"; got != want {
+		t.Fatalf("GoTasks are %s, want %s", got, want)
+	}
+	if _, err := SelectFixTasks(GoTasks, []string{"g6"}); err == nil || !strings.Contains(err.Error(), "available tasks: g1, g2, g3, g4, g5") {
+		t.Fatalf("go suite must reject g6 and list g1..g5: %v", err)
+	}
+	if got, err := SelectFixTasks(DiscoveryTasks, []string{"g6"}); err != nil || len(got) != 1 || got[0].Name != "g6" {
+		t.Fatalf("discovery must select g6: %+v, %v", got, err)
+	}
+}
+
+func TestDiscoveryTestEnvShallowFetchesOnlyTheCommit(t *testing.T) {
+	env := discoveryTestEnvOf(GoTask{Repo: "https://github.com/kubernetes/kubernetes.git", Commit: "abc", Shallow: true})
+	script, err := env.Script(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"git init -q", "git remote add origin https://github.com/kubernetes/kubernetes.git", "git fetch -q --depth 1 origin abc", "git checkout -q FETCH_HEAD", "rm -rf .git"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("shallow env missing %q:\n%s", want, script)
+		}
+	}
+	if strings.Index(script, "git fetch") > strings.Index(script, "rm -rf .git") {
+		t.Fatalf("fetch must run before the history scrub:\n%s", script)
+	}
+}
+
+func TestDiscoveryTestEnvFullCloneScriptUnchanged(t *testing.T) {
+	env := discoveryTestEnvOf(GoTask{Repo: "https://github.com/hashicorp/terraform.git", Commit: "abc"})
+	if env != (DiscoveryTestEnv{}) {
+		t.Fatalf("non-shallow task must use the plain discovery env, got %+v", env)
+	}
+	script, err := env.Script(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "cd " + goWorkdir + "\n" + discoveryHistoryScrub + "\n" + stageAgentWork + "\ngit write-tree > " + BaseTreeFile + "\n"
+	if script != want {
+		t.Fatalf("full-clone script changed:\n%s", script)
+	}
+}
+
+func TestShallowGoTaskSkipsCloneOnlyWhenShallow(t *testing.T) {
+	g6 := discoveryOnlyGoTasks[0].Env.(GoTask)
+	if !g6.Shallow || g6.Commit != "1c18310db573bb430f2b9fd03413d1296388ed1f" || g6.Repo != "https://github.com/kubernetes/kubernetes.git" {
+		t.Fatalf("g6 env %+v", g6)
+	}
+	for _, tk := range GoTasks {
+		if tk.Env.(GoTask).Shallow {
+			t.Errorf("%s must not be shallow", tk.Name)
 		}
 	}
 }
