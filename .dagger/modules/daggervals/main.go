@@ -139,21 +139,24 @@ func (m *Daggervals) Evals(
 	cacheDir *dagger.Directory,
 	// +optional
 	fixed string,
-	// Task suite to run: rust (default), go, all or tasks. tasks cannot be combined with the others.
+	// Task suite to run: rust (default), go, discovery, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery.
 	// +optional
 	suite string,
 	// Git repo of the tasks suite (suite=tasks). Default: https://github.com/Jacarte/pepi-eval-tasks.git
 	// +optional
 	tasksRepo string,
-	// Branch or commit sha of the tasks repo; required with suite=tasks. The resolved sha is part of the run id.
+	// Branch or commit sha of the tasks repo; required with suite=tasks unless tasksDir is set. The resolved sha is part of the run id.
 	// +optional
 	tasksRef string,
-	// Comma-separated names of the tasks to run (suite=tasks). Empty means every supported task.
+	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5). Empty means every supported task.
 	// +optional
 	taskNames string,
 	// Token to fetch a private tasks repo (suite=tasks). Unset means an anonymous clone. Only the git fetch uses it.
 	// +optional
 	tasksToken *dagger.Secret,
+	// A local checkout of the tasks repo to run instead of cloning (suite=tasks, exclusive with tasksRepo and tasksRef). The run id gets @tasks@dir-<digest> instead of the sha.
+	// +optional
+	tasksDir *dagger.Directory,
 	// How many times to run the whole eval, one after the other (1 to 20). Run i is cached as <id>-<i><suffixes>, so the runs plug into compare-runs.
 	// +optional
 	// +default=1
@@ -174,6 +177,12 @@ func (m *Daggervals) Evals(
 	// Append the mandatory delegation section to the agent's AGENTS.md (implementation by a worker, review by a reviewer). The run id gets @forced.
 	// +optional
 	forceDelegation bool,
+	// Append the mandatory CodeGraph discovery section to the agent's AGENTS.md (the agent must explore with codegraph before grep or read). The run id gets @forcecg. Combined with --without-package it runs without an index.
+	// +optional
+	forceCodegraph bool,
+	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
+	// +optional
+	forceScout bool,
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
 	// +optional
 	globalSkills *dagger.Directory,
@@ -187,7 +196,7 @@ func (m *Daggervals) Evals(
 	if err := engine.ValidateRuns(runs); err != nil {
 		return nil, err
 	}
-	if err := task.ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames); err != nil {
+	if err := task.ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames, tasksDir != nil); err != nil {
 		return nil, err
 	}
 	memoryConfig, err := m.memoryConfig(ctx, hippocampusEnv, noHippocampus, hippocampusRef, memoryFixture)
@@ -195,10 +204,19 @@ func (m *Daggervals) Evals(
 		return nil, err
 	}
 	var tasks []task.FixTask
+	var goNames []string
 	if suite != "tasks" {
 		var err error
 		if tasks, err = evalSuiteTasks(suite); err != nil {
 			return nil, err
+		}
+		if suite == "go" || suite == "discovery" {
+			if goNames, err = task.ParseTaskNames(taskNames); err != nil {
+				return nil, err
+			}
+			if tasks, err = task.SelectFixTasks(tasks, goNames); err != nil {
+				return nil, err
+			}
 		}
 	}
 	rootContainer, err := rootImage().Sync(ctx)
@@ -207,7 +225,7 @@ func (m *Daggervals) Evals(
 	}
 	var repoSuite *tasksSuite
 	if suite == "tasks" {
-		repoSuite, err = loadTasksSuite(ctx, tasksRepo, tasksRef, taskNames, tasksToken, rootContainer)
+		repoSuite, err = loadTasksSuite(ctx, tasksRepo, tasksRef, taskNames, tasksToken, tasksDir, rootContainer)
 		if err != nil {
 			return nil, err
 		}
@@ -216,7 +234,7 @@ func (m *Daggervals) Evals(
 		}
 		tasks = repoSuite.Tasks
 	}
-	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, GlobalSkills: globalSkills, WithoutSkill: withoutSkill, WithoutPackage: withoutPackage}
+	piSetup := setup.PiSetup{Workspace: m.Source, Auth: auth, Env: agentEnv.AsEnvFile(), Profile: agentProfile, Memory: memoryConfig.Mode(), ForceDelegation: forceDelegation, ForceCodegraph: forceCodegraph, ForceScout: forceScout, GlobalSkills: globalSkills, WithoutSkill: withoutSkill, WithoutPackage: withoutPackage}
 	if err := piSetup.Resolve(ctx); err != nil {
 		return nil, err
 	}
@@ -237,8 +255,11 @@ func (m *Daggervals) Evals(
 		idSuffix = repoSuite.RunIDSuffix
 	} else if suite != "" && suite != "rust" {
 		idSuffix = "@" + suite
+		if suite == "go" || suite == "discovery" {
+			idSuffix += task.GoRunIDSuffix(goNames)
+		}
 	}
-	idSuffix += setup.AblationRunIDSuffix(forceDelegation)
+	idSuffix += setup.AblationRunIDSuffix(forceDelegation, forceCodegraph, forceScout)
 	idSuffix += setup.SkillRunIDSuffix(globalSkills != nil, withoutSkill)
 	idSuffix += setup.WithoutPackageRunIDSuffix(withoutPackage)
 	idSuffix += memoryConfig.RunIDSuffix()
@@ -308,10 +329,12 @@ func evalSuiteTasks(suite string) ([]task.FixTask, error) {
 		return task.RustTasks, nil
 	case "go":
 		return task.GoTasks, nil
+	case "discovery":
+		return task.DiscoveryTasks, nil
 	case "all":
 		return append(append([]task.FixTask{}, task.RustTasks...), task.GoTasks...), nil
 	default:
-		return nil, fmt.Errorf("unknown suite %q: want rust, go, all or tasks", suite)
+		return nil, fmt.Errorf("unknown suite %q: want rust, go, discovery, all or tasks", suite)
 	}
 }
 
@@ -356,20 +379,34 @@ func tasksTree(ctx context.Context, tasksRepo, tasksRef string, tasksToken *dagg
 	return checkoutTasksRepo(ctx, tasksRepo, tasksRef, tasksToken)
 }
 
-// loadTasksSuite loads the tasks of the repo at tasksRef. base is the plain image
-// the grading container is built from.
-func loadTasksSuite(ctx context.Context, tasksRepo, tasksRef, taskNames string, tasksToken *dagger.Secret, base *dagger.Container) (*tasksSuite, error) {
+// loadTasksSuite loads the tasks of the repo at tasksRef, or of the local tasksDir when it is
+// set. base is the plain image the grading container is built from.
+func loadTasksSuite(ctx context.Context, tasksRepo, tasksRef, taskNames string, tasksToken *dagger.Secret, tasksDir *dagger.Directory, base *dagger.Container) (*tasksSuite, error) {
 	names, err := task.ParseTaskNames(taskNames)
 	if err != nil {
 		return nil, err
 	}
-	sha, tree, err := checkoutTasksRepo(ctx, tasksRepo, tasksRef, tasksToken)
-	if err != nil {
-		return nil, err
-	}
-	suffix, err := task.TasksRunIDSuffix(sha, names)
-	if err != nil {
-		return nil, err
+	var tree *dagger.Directory
+	var suffix string
+	if tasksDir != nil {
+		// The digest covers the tree without .git, so the run id follows the content, not the commit history.
+		tree = tasksDir.WithoutDirectory(".git")
+		digest, err := tree.Digest(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("digest tasksDir: %w", err)
+		}
+		if suffix, err = task.TasksDirRunIDSuffix(digest, names); err != nil {
+			return nil, err
+		}
+	} else {
+		var sha string
+		sha, tree, err = checkoutTasksRepo(ctx, tasksRepo, tasksRef, tasksToken)
+		if err != nil {
+			return nil, err
+		}
+		if suffix, err = task.TasksRunIDSuffix(sha, names); err != nil {
+			return nil, err
+		}
 	}
 	specs, err := task.LoadRepoTasks(task.DirSource{Ctx: ctx, Dir: tree}, names)
 	if err != nil {
@@ -705,7 +742,7 @@ func (m *Daggervals) CiEvalRun(
 		}
 		repo, ref, names = tasksRepo, tasksRef, strings.Join(s.TaskNames, ",")
 	}
-	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, t.Runs, hippocampusEnv, false, "", true, false, nil, "", "")
+	result, err := m.Evals(ctx, auth, agentEnv, agentProfile, dag.Directory(), t.FixedName(s), s.Suite, repo, ref, names, nil, nil, t.Runs, hippocampusEnv, false, "", true, false, false, false, nil, "", "")
 	if err != nil {
 		return nil, err
 	}

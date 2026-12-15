@@ -159,11 +159,23 @@ func readRepoFile(t *testing.T, rel string) string {
 }
 
 func TestAblationRunIDSuffix(t *testing.T) {
-	if got := AblationRunIDSuffix(false); got != "" {
-		t.Fatalf("flag off: %q, want empty", got)
-	}
-	if got := AblationRunIDSuffix(true); got != "@forced" {
-		t.Fatalf("flag on: %q, want @forced", got)
+	for _, tt := range []struct {
+		name                        string
+		forced, forcecg, forcescout bool
+		want                        string
+	}{
+		{"flags off", false, false, false, ""},
+		{"force-delegation", true, false, false, "@forced"},
+		{"force-codegraph", false, true, false, "@forcecg"},
+		{"force-scout", false, false, true, "@forcescout"},
+		{"both flags, delegation first", true, true, false, "@forced@forcecg"},
+		{"all three flags in order", true, true, true, "@forced@forcecg@forcescout"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := AblationRunIDSuffix(tt.forced, tt.forcecg, tt.forcescout); got != tt.want {
+				t.Fatalf("suffix %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -172,11 +184,46 @@ func TestAblationRunIDSuffix(t *testing.T) {
 func TestSetupIdWithoutAblationIsUnchanged(t *testing.T) {
 	filesHash, envContent, profile := "0123abcd", "KEY=value\n", "bedrock"
 	before := sha256.Sum256([]byte(filesHash + envContent + profile))
-	if got := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, AblationRunIDSuffix(false)))); got != before {
-		t.Fatal("setup id with the flag off changed")
+	if got := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, AblationRunIDSuffix(false, false, false)))); got != before {
+		t.Fatal("setup id with the flags off changed")
 	}
-	if forced := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, AblationRunIDSuffix(true)))); forced == before {
+	if forced := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, AblationRunIDSuffix(true, false, false)))); forced == before {
 		t.Fatal("setup id with the flag on is the id without it")
+	}
+	if cg := sha256.Sum256([]byte(setupIdInput(filesHash, envContent, profile, AblationRunIDSuffix(false, true, false)))); cg == before {
+		t.Fatal("setup id with --force-codegraph is the id without it")
+	}
+}
+
+// --force-codegraph appends its section after a blank line, and with --force-delegation the
+// delegation section comes first, then the codegraph section.
+func TestAppendForcedCodegraph(t *testing.T) {
+	if !strings.HasPrefix(forcedCodegraphSection, "## Mandatory: CodeGraph discovery (eval)\n\n") {
+		t.Fatal("the section heading changed")
+	}
+	for input, want := range map[string]string{
+		"# Rules\n": "# Rules\n\n" + forcedCodegraphSection,
+		"# Rules":   "# Rules\n\n" + forcedCodegraphSection,
+		"":          forcedCodegraphSection,
+	} {
+		if got := appendSection(input, forcedCodegraphSection); got != want {
+			t.Fatalf("input %q: %q, want %q", input, got, want)
+		}
+	}
+	both := appendSection(appendForcedDelegation("# Rules\n"), forcedCodegraphSection)
+	if !strings.HasSuffix(both, "\n\n"+forcedCodegraphSection) || strings.Index(both, forcedDelegationSection) > strings.Index(both, forcedCodegraphSection) {
+		t.Fatal("both sections are not in the order delegation, codegraph")
+	}
+}
+
+// --force-scout appends its section last, after the codegraph section.
+func TestAppendForcedScout(t *testing.T) {
+	if !strings.HasPrefix(forcedScoutSection, "## Mandatory: scout discovery (eval)\n\n") {
+		t.Fatal("the section heading changed")
+	}
+	all := appendSection(appendSection(appendForcedDelegation("# Rules\n"), forcedCodegraphSection), forcedScoutSection)
+	if !strings.HasSuffix(all, "\n\n"+forcedScoutSection) || strings.Index(all, forcedCodegraphSection) > strings.Index(all, forcedScoutSection) {
+		t.Fatal("the scout section is not last")
 	}
 }
 
@@ -244,7 +291,7 @@ func TestJudgeSetupHasNoAblations(t *testing.T) {
 	rules := "# Rules\n"
 	agent := &PiSetup{Profile: "bedrock", ForceDelegation: true, ablationAgents: &rules}
 	judge := agent.WithoutAblations()
-	if judge.ForceDelegation || judge.ablationAgents != nil || judge.WithoutPackage != "" || judge.withoutPackageEntry != "" {
+	if judge.ForceDelegation || judge.ForceCodegraph || judge.ablationAgents != nil || judge.WithoutPackage != "" || judge.withoutPackageEntry != "" {
 		t.Fatalf("judge keeps the ablation: force=%v resolved=%v", judge.ForceDelegation, judge.ablationAgents != nil)
 	}
 	if judge.Profile != agent.Profile {
@@ -266,26 +313,29 @@ func TestJudgeSetupHasNoAblations(t *testing.T) {
 // --without-package is eval-only too, and its name must be plain.
 func TestSkillFlagChecks(t *testing.T) {
 	for _, tt := range []struct {
-		name                    string
-		force, staged           bool
-		without, withoutPackage string
-		bake, wantError         bool
+		name                               string
+		force, forcecg, forcescout, staged bool
+		without, withoutPackage            string
+		bake, wantError                    bool
 	}{
-		{"flags off", false, false, "", "", false, false},
-		{"skills staged", false, true, "", "", false, false},
-		{"skill removed", false, true, "grill-me", "", false, false},
-		{"skill removed without staged skills", false, false, "grill-me", "", false, true},
-		{"invalid skill name", false, true, "../grill-me", "", false, true},
-		{"baked skills", false, true, "", "", true, true},
-		{"baked without-skill", false, true, "grill-me", "", true, true},
-		{"package removed", false, false, "", "pi-codegraph-ensure", false, false},
-		{"package removed with skills and force", true, true, "grill-me", "pi-codegraph-ensure", false, false},
-		{"baked without-package", false, false, "", "pi-codegraph-ensure", true, true},
-		{"invalid package name", false, false, "", "../pi-codegraph-ensure", false, true},
-		{"package name with a version", false, false, "", "pi-subagents@0.78.0", false, true},
+		{"flags off", false, false, false, false, "", "", false, false},
+		{"skills staged", false, false, false, true, "", "", false, false},
+		{"skill removed", false, false, false, true, "grill-me", "", false, false},
+		{"skill removed without staged skills", false, false, false, false, "grill-me", "", false, true},
+		{"invalid skill name", false, false, false, true, "../grill-me", "", false, true},
+		{"baked skills", false, false, false, true, "", "", true, true},
+		{"baked without-skill", false, false, false, true, "grill-me", "", true, true},
+		{"package removed", false, false, false, false, "", "pi-codegraph-ensure", false, false},
+		{"package removed with skills and force", true, false, false, true, "grill-me", "pi-codegraph-ensure", false, false},
+		{"force-codegraph with the package removed", false, true, false, false, "", "pi-codegraph-ensure", false, false},
+		{"force-codegraph with both forced sections", true, true, false, false, "", "", false, false},
+		{"baked without-package", false, false, false, false, "", "pi-codegraph-ensure", true, true},
+		{"baked force-codegraph", false, true, false, false, "", "", true, true},
+		{"invalid package name", false, false, false, false, "", "../pi-codegraph-ensure", false, true},
+		{"package name with a version", false, false, false, false, "", "pi-subagents@0.78.0", false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkAblationFlags(tt.force, tt.staged, tt.without, tt.withoutPackage, tt.bake)
+			err := checkAblationFlags(tt.force, tt.forcecg, tt.forcescout, tt.staged, tt.without, tt.withoutPackage, tt.bake)
 			if (err != nil) != tt.wantError {
 				t.Fatalf("error %v, want error %v", err, tt.wantError)
 			}

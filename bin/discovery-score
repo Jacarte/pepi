@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""Score cached discovery runs against the golden patches. No LLM, stdlib only.
+
+Usage: discovery-score --arm LABEL=CACHE_FILE [--arm LABEL=CACHE_FILE ...] [--golden-dir DIR]
+
+Each CACHE_FILE is a cached run (a JSON array of task outcomes, as in evals_cache). Every entry
+is one task run; it is matched to its fixture (g1..g5) by the problem text, which the discovery
+prompt starts with. Ground truth is the golden.patch of the fixture: changed files are the
+`diff --git` paths and changed functions are the Go functions that contain an added or removed line,
+all non-test. The first label is the baseline of the delta column.
+
+Ground truth rules: functions come only from .go paths; changed files are the non-test .go paths,
+and non-.go paths (docs, README code blocks) are excluded unless the patch has no .go file at all.
+The section headers of an answer (FILES:, SYMBOLS:, IMPACT:) are matched by the same tolerant rule
+as the Go validator (discovery_tasks.go): optional `#`, `-`, `*` or backticks before, and `*`,
+backticks or spaces before the colon.
+"""
+import argparse
+import json
+import os
+import re
+import statistics
+import sys
+
+DEFAULT_GOLDEN = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+    ".dagger/modules/daggervals/internal/evals/task/golang",
+)
+FIXTURES = ["g1", "g2", "g3", "g4", "g5"]
+
+DIFF_HEADER = re.compile(r"^diff --git a/(\S+) b/(\S+)$")
+HUNK_CONTEXT = re.compile(r"^@@ [^@]*@@\s*(.*)$")
+FUNC_LINE = re.compile(r"^[+-]func\s+(.*)$")
+FUNC_DECL = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)")
+TEST_PATH = re.compile(r"(_test\.go$|/testdata/|^testdata/)")
+# Shared with discovery_tasks.go (discoverySectionName): same tolerant header rule on both sides.
+SECTION = re.compile(r"^[#*`\- \t]*(FILES|SYMBOLS|IMPACT)[*` \t]*:[*` \t]*(.*)$")
+FUNC_PREFIX_LINE = re.compile(r"^[ +-](func\b.*)$")
+
+
+def golden_truth(patch_text):
+    """Return (files, functions) of a golden patch: non-test paths and (path, name) pairs.
+
+    A function is changed when an added or removed line sits under it. The current function
+    starts at the hunk header and moves on every context, added or removed `func` line. Only
+    .go paths contribute functions, and only .go paths are files unless there are none.
+    """
+    all_files, go_files, funcs = set(), set(), set()
+    path = None
+    current = None
+    for line in patch_text.splitlines():
+        m = DIFF_HEADER.match(line)
+        if m:
+            path = m.group(2)
+            current = None
+            if not TEST_PATH.search(path):
+                all_files.add(path)
+                if path.endswith(".go"):
+                    go_files.add(path)
+            continue
+        if path is None or TEST_PATH.search(path) or line.startswith(("--- ", "+++ ")):
+            continue
+        if line.startswith("@@"):
+            ctx = HUNK_CONTEXT.match(line)
+            current = declared_name(ctx.group(1)) if ctx else None
+            continue
+        if not path.endswith(".go"):
+            continue
+        decl_line = FUNC_PREFIX_LINE.match(line)
+        if decl_line:
+            name = declared_name(decl_line.group(1))
+            if name:
+                current = name
+        if line[:1] in "+-" and current is not None:
+            funcs.add((path, current))
+    files = go_files if go_files else all_files
+    return files, funcs
+
+
+def declared_name(text):
+    decl = FUNC_DECL.match(text.strip())
+    return decl.group(1) if decl else None
+
+
+def load_fixtures(golden_dir):
+    """Return {name: {problem, files, funcs, test_files}} for the fixtures that exist."""
+    out = {}
+    for name in FIXTURES:
+        base = os.path.join(golden_dir, name)
+        try:
+            with open(os.path.join(base, "problem.md")) as f:
+                problem = f.read().strip()
+            with open(os.path.join(base, "golden.patch")) as f:
+                golden = f.read()
+        except OSError:
+            continue
+        files, funcs = golden_truth(golden)
+        test_files = set()
+        tp = os.path.join(base, "test.patch")
+        if os.path.exists(tp):
+            with open(tp) as f:
+                for line in f:
+                    m = DIFF_HEADER.match(line.rstrip("\n"))
+                    if m:
+                        test_files.add(m.group(2))
+        out[name] = {"problem": problem, "files": files, "funcs": funcs, "test_files": test_files}
+    return out
+
+
+def normalize_newlines(text):
+    return text.replace("\r\n", "\n").strip()
+
+
+def fixture_of(entry, fixtures):
+    prompt = normalize_newlines(entry.get("ProblemStatement") or "")
+    for name, fx in fixtures.items():
+        if fx["problem"] and prompt.startswith(normalize_newlines(fx["problem"])):
+            return name
+    return None
+
+
+def clean(line):
+    """One answer line -> one item: bullets, numbering, ./, :line, markup and trailing prose removed."""
+    item = re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", line.strip())
+    item = item.strip().strip("`*").strip()
+    if not item:
+        return ""
+    item = item.split()[0].rstrip(",;")
+    if item.startswith("./"):
+        item = item[2:]
+    if "::" not in item:
+        item = re.sub(r":\d+(?::\d+)?$", "", item)
+    return item.strip("`*")
+
+
+def parse_answer(output):
+    """Return {FILES: [...], SYMBOLS: [...], IMPACT: [...]} from the final answer, or None.
+
+    A header may carry the first item inline (`FILES: pkg/a.go`).
+    """
+    sections = {}
+    current = None
+    for line in output.splitlines():
+        m = SECTION.match(line)
+        if m:
+            current = m.group(1)
+            sections.setdefault(current, [])
+            line = m.group(2)
+        if current is None:
+            continue
+        item = clean(line)
+        if item:
+            sections[current].append(item)
+    if "FILES" not in sections:
+        return None
+    return {k: sections.get(k, []) for k in ("FILES", "SYMBOLS", "IMPACT")}
+
+
+def split_symbol(item):
+    """path::Name -> (path, identifier), where the identifier is the name after a receiver `)`
+    or the last `.`, and the name stops at `(`: `p.go::(*T).M(x)` -> M, `p.go::T.M` -> M."""
+    if "::" not in item:
+        return None
+    path, name = item.split("::", 1)
+    name = re.sub(r"^\([^)]*\)", "", name.strip())
+    name = name.split("(", 1)[0]
+    ident = re.findall(r"[A-Za-z_]\w*", name.rsplit(".", 1)[-1])
+    if not ident or not path.strip():
+        return None
+    return path.strip(), ident[0]
+
+
+def score_entry(entry, fixture):
+    answer = parse_answer(entry.get("Output") or "")
+    usage = (entry.get("AgentStats") or {})
+    calls = (entry.get("ProcessStats") or {}).get("toolCalls") or []
+    # Parent calls have no agent; calls of subagent children carry agent (see daggervals-process-stats.js).
+    parent_calls = [c for c in calls if not c.get("agent")]
+    child_calls = [c for c in calls if c.get("agent")]
+    tools = [c.get("tool", "") for c in parent_calls]
+    child_tools = [c.get("tool", "") for c in child_calls]
+    m = {
+        "answer": answer is not None,
+        "tokens": sum(int(usage.get(k) or 0) for k in ("cacheRead", "input", "output")),
+        "turns": int(usage.get("turns") or 0),
+        "cost_usd": float(usage.get("cost_usd") or 0.0),
+        "wall_s": None,
+        "codegraph_calls": sum(1 for t in tools if t.startswith("codegraph_")),
+        "subagent_calls": sum(1 for t in tools if t == "subagent"),
+        "codegraph_calls_children": sum(1 for t in child_tools if t.startswith("codegraph_")),
+        "child_calls": len(child_tools),
+        "bash_calls": sum(1 for t in tools if t == "bash"),
+        "edited": not entry.get("Valid") and "edited files" in (entry.get("ValidationError") or ""),
+    }
+    if answer is None:
+        return m
+    listed_files = list(dict.fromkeys(answer["FILES"]))
+    gold_files = fixture["files"]
+    hit_files = [f for f in listed_files if f in gold_files]
+    m["file_recall"] = len(set(hit_files)) / len(gold_files) if gold_files else 0.0
+    m["file_precision"] = len(hit_files) / len(listed_files) if listed_files else 0.0
+    m["n_files"] = len(listed_files)
+
+    listed_syms = [s for s in (split_symbol(x) for x in answer["SYMBOLS"]) if s]
+    listed_syms = list(dict.fromkeys(listed_syms))
+    gold_syms = fixture["funcs"]
+    hit_syms = [s for s in listed_syms if s in gold_syms]
+    m["sym_recall"] = len(set(hit_syms)) / len(gold_syms) if gold_syms else 0.0
+    m["sym_precision"] = len(hit_syms) / len(listed_syms) if listed_syms else 0.0
+    m["n_syms"] = len(listed_syms)
+
+    impact = [s for s in (split_symbol(x) for x in answer["IMPACT"]) if s]
+    m["impact_count"] = len(answer["IMPACT"])
+    return m
+
+
+METRICS = [
+    ("file recall", "file_recall", "{:.2f}"),
+    ("file precision", "file_precision", "{:.2f}"),
+    ("symbol recall", "sym_recall", "{:.2f}"),
+    ("symbol precision", "sym_precision", "{:.2f}"),
+    ("IMPACT entries", "impact_count", "{:.1f}"),
+    ("tokens (cacheRead+input+output)", "tokens", "{:,.0f}"),
+    ("turns", "turns", "{:.1f}"),
+    ("cost_usd", "cost_usd", "{:.3f}"),
+    ("subagent calls (parent)", "subagent_calls", "{:.1f}"),
+    ("codegraph_* calls (parent)", "codegraph_calls", "{:.1f}"),
+    ("codegraph_* calls (children)", "codegraph_calls_children", "{:.1f}"),
+    ("all calls (children)", "child_calls", "{:.1f}"),
+    ("bash calls", "bash_calls", "{:.1f}"),
+    ("answer with FILES: (rate)", "answer", "{:.2f}"),
+    ("edited repo (rate)", "edited", "{:.2f}"),
+]
+
+
+def summarize(values, fmt):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return "n/a"
+    mean = statistics.fmean(vals)
+    return f"{fmt.format(mean)} ({fmt.format(min(vals))}-{fmt.format(max(vals))})"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--arm", action="append", required=True, metavar="LABEL=FILE")
+    ap.add_argument("--golden-dir", default=DEFAULT_GOLDEN)
+    ap.add_argument("--ground-truth", action="store_true", help="print the extracted ground truth and exit")
+    args = ap.parse_args(argv)
+
+    fixtures = load_fixtures(args.golden_dir)
+    if args.ground_truth:
+        for name, fx in fixtures.items():
+            print(f"## {name}")
+            print("files:")
+            for f in sorted(fx["files"]):
+                print(f"  {f}")
+            print("functions:")
+            for p, n in sorted(fx["funcs"]):
+                print(f"  {p}::{n}")
+            print(f"test.patch files (excluded): {', '.join(sorted(fx['test_files'])) or 'none'}")
+        return 0
+
+    arms, order = {}, []
+    for spec in args.arm:
+        if "=" not in spec:
+            ap.error(f"--arm wants LABEL=FILE, got {spec!r}")
+        label, path = spec.split("=", 1)
+        if label not in arms:
+            arms[label] = []
+            order.append(label)
+        try:
+            with open(path) as f:
+                runs = json.load(f)
+        except OSError as err:
+            ap.error(f"cannot read cached run {path}: {err.strerror}")
+        for entry in runs:
+            name = fixture_of(entry, fixtures)
+            if name is None:
+                print(f"warning: {path}: no fixture matches task {entry.get('Task')!r}", file=sys.stderr)
+                continue
+            arms[label].append((os.path.basename(path), name, score_entry(entry, fixtures[name])))
+
+    per_arm = {}
+    for label in order:
+        rows = arms[label]
+        per_arm[label] = {}
+        for _, key, fmt in METRICS:
+            values = []
+            for _, _, m in rows:
+                if key == "answer" or key == "edited":
+                    values.append(1.0 if m[key] else 0.0)
+                elif key in m:
+                    values.append(m[key])
+                else:
+                    values.append(None)
+            per_arm[label][key] = values
+
+    print("| metric | " + " | ".join(f"{l} (n={len(arms[l])})" for l in order)
+          + " | " + " | ".join(f"Δ {l} vs {order[0]}" for l in order[1:]) + " |")
+    print("|---" * (1 + len(order) + max(0, len(order) - 1)) + "|")
+    for label_, key, fmt in METRICS:
+        cells = [summarize(per_arm[l][key], fmt) for l in order]
+        deltas = []
+        base = [v for v in per_arm[order[0]][key] if v is not None]
+        for l in order[1:]:
+            vals = [v for v in per_arm[l][key] if v is not None]
+            if base and vals:
+                deltas.append(("+" if statistics.fmean(vals) - statistics.fmean(base) >= 0 else "") + fmt.format(statistics.fmean(vals) - statistics.fmean(base)))
+            else:
+                deltas.append("n/a")
+        print(f"| {label_} | " + " | ".join(cells) + " | " + " | ".join(deltas) + " |")
+    print()
+    print("wall clock: not in the cached files (n/a). Per task-run:")
+    print()
+    print("| arm | file | task | file R/P | sym R/P | IMPACT | tokens | codegraph | bash | answer |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for label in order:
+        for fname, name, m in arms[label]:
+            if not m["answer"]:
+                print(f"| {label} | {fname} | {name} | - | - | - | {m['tokens']} | {m['codegraph_calls']} | {m['bash_calls']} | no FILES: |")
+                continue
+            print(f"| {label} | {fname} | {name} | {m['file_recall']:.2f}/{m['file_precision']:.2f} | "
+                  f"{m['sym_recall']:.2f}/{m['sym_precision']:.2f} | {m['impact_count']} | {m['tokens']} | "
+                  f"{m['codegraph_calls']} | {m['bash_calls']} | yes |")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

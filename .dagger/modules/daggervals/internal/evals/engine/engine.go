@@ -71,8 +71,11 @@ type ToolCall struct {
 	Tool       string   `json:"tool"`
 	Status     string   `json:"status"`
 	DurationMs *float64 `json:"durationMs"`
-	// Nested means another tool (for example a codemode script) made the call.
+	// Nested means another tool (for example a codemode script) made the call, or the call was
+	// made inside a subagent child (then Agent is set).
 	Nested bool `json:"nested"`
+	// Agent is the subagent child that made the call; empty for the parent session's calls.
+	Agent string `json:"agent,omitempty"`
 	// Skill is set on a successful read of a skill's SKILL.md: the skill's folder name.
 	Skill string `json:"skill,omitempty"`
 	// SkillCapture is set on every call recorded with skill capture. Runs recorded before it have

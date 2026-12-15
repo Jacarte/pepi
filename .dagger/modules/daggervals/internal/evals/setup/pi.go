@@ -24,6 +24,12 @@ type PiSetup struct {
 	// ForceDelegation appends the mandatory delegation section to AGENTS.md (see
 	// appendForcedDelegation). Resolve must run first.
 	ForceDelegation bool
+	// ForceCodegraph appends the mandatory CodeGraph discovery section to AGENTS.md (see
+	// forcedCodegraphSection). It runs after ForceDelegation's section. Resolve must run first.
+	ForceCodegraph bool
+	// ForceScout appends the mandatory scout discovery section to AGENTS.md (see forcedScoutSection).
+	// It runs after ForceCodegraph's section. Resolve must run first.
+	ForceScout bool
 	// GlobalSkills are the skills staged at ~/.agents/skills, one folder per skill with a SKILL.md
 	// (see applySkills). Nil stages none. Eval-only, like ForceDelegation.
 	GlobalSkills *dagger.Directory
@@ -32,7 +38,7 @@ type PiSetup struct {
 	// WithoutPackage names the local package (its folder, e.g. pi-codegraph-ensure) whose settings.json
 	// packages entry is removed from the image (--without-package). Eval-only, like ForceDelegation.
 	WithoutPackage string
-	// ablationAgents is the AGENTS.md text Resolve computed for ForceDelegation.
+	// ablationAgents is the AGENTS.md text Resolve computed for the forced sections.
 	ablationAgents *string
 	// withoutPackageEntry is the exact packages entry Resolve found for WithoutPackage.
 	withoutPackageEntry string

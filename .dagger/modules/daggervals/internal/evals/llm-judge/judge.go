@@ -182,8 +182,8 @@ func summarizeTokens(a engine.AgentStats) tokenSummary {
 	return t
 }
 
-// toolSummary aggregates processStats.toolCalls so the judge does not count them.
-// It covers the parent session only; tools used inside subagent children are not recorded.
+// toolSummary aggregates processStats.toolCalls. Total, Errors, Nested, ByTool, SkillsLoaded and
+// CodegraphCalls cover the parent session only; the subagent children are counted apart.
 type toolSummary struct {
 	Total  int `json:"total"`
 	Errors int `json:"errors"`
@@ -197,6 +197,11 @@ type toolSummary struct {
 	// CodegraphCalls counts the calls to the codegraph tools (names prefixed codegraph_). Absent
 	// for the same reason as SkillsLoaded: the calls predate skill capture, so the count is unknown.
 	CodegraphCalls *int `json:"codegraphCalls,omitempty"`
+	// CodegraphCallsChildren counts the codegraph_ calls made inside subagent children (see
+	// engine.ToolCall.Agent). Absent when the calls predate child capture, so the count is unknown.
+	CodegraphCallsChildren *int `json:"codegraphCallsChildren,omitempty"`
+	// SubagentCallsChildren counts the calls made inside subagent children, all tools.
+	SubagentCallsChildren *int `json:"subagentCallsChildren,omitempty"`
 }
 
 type toolCount struct {
@@ -225,13 +230,29 @@ func summarizeTools(calls []engine.ToolCall) toolSummary {
 		t.SkillsLoaded = &skills
 		codegraph := 0
 		for _, c := range calls {
-			if strings.HasPrefix(c.Tool, "codegraph_") {
+			if strings.HasPrefix(c.Tool, "codegraph_") && c.Agent == "" {
 				codegraph++
 			}
 		}
 		t.CodegraphCalls = &codegraph
 	}
+	if skillsCaptured(calls) {
+		codegraph, all := 0, 0
+		for _, c := range calls {
+			if c.Agent == "" {
+				continue
+			}
+			all++
+			if strings.HasPrefix(c.Tool, "codegraph_") {
+				codegraph++
+			}
+		}
+		t.CodegraphCallsChildren, t.SubagentCallsChildren = &codegraph, &all
+	}
 	for _, c := range calls {
+		if c.Agent != "" {
+			continue
+		}
 		t.Total++
 		n := t.ByTool[c.Tool]
 		n.Calls++

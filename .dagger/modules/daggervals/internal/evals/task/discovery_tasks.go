@@ -1,0 +1,123 @@
+package task
+
+import (
+	"context"
+	"dagger/daggervals/internal/dagger"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// discoveryInstruction is appended to the problem of every discovery task. The agent answers
+// with the files, functions and dependents it would touch; it must not change the repo.
+const discoveryInstruction = `Do NOT edit, create or delete any file in the repository. Investigate the code and finish with a final answer in exactly this format: a line ` + "`FILES:`" + ` then one repo-relative path per line (every file you would change to fix this, most important first, max 12), a line ` + "`SYMBOLS:`" + ` then one ` + "`path::FunctionOrMethodName`" + ` per line (functions/methods you would change, max 20), a line ` + "`IMPACT:`" + ` then one ` + "`path::FunctionOrMethodName`" + ` per line (callers or dependents that could break, max 20). No other text after the lists.`
+
+// DiscoveryPrompt is the prompt of a discovery task: the problem, then the answer format.
+func DiscoveryPrompt(problem string) string {
+	return strings.TrimRight(problem, "\n") + "\n\n" + discoveryInstruction
+}
+
+// discoveryHistoryScrub replaces the cloned history (remotes, tags, reflog, packs, later commits)
+// with one commit of the pinned tree, so the agent cannot read the fix commit. `add -f` keeps
+// tracked files that .gitignore would hide; a fresh checkout has no untracked ignored files.
+const discoveryHistoryScrub = "rm -rf .git && git init -q && git add -A -f && " +
+	"git -c user.name=eval -c user.email=eval@example.com commit -qm base"
+
+// DiscoveryTestEnv records the base tree without applying the test patch, so the agent does
+// not see the failing tests. The golden patch is only used for scoring. It also scrubs the git
+// history of the clone, so the commits after the pinned one are not visible to the agent.
+type DiscoveryTestEnv struct{}
+
+func (DiscoveryTestEnv) Script(ctx context.Context) (string, error) {
+	return fmt.Sprintf("cd %s\n%s\n%s\ngit write-tree > %s\n", goWorkdir, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
+}
+
+// DiscoveryOracle validates a discovery answer: the run must have printed a FILES: section and
+// the repo must be unchanged. It never runs the tests.
+type DiscoveryOracle struct{}
+
+// changedFilesScript lists the files the agent changed against the base tree: tracked files
+// that differ from it, plus untracked files that are not git-ignored and not executable. The
+// executables are the binaries of go build in a main package, which are not edits. .codegraph
+// is excluded like GetFinalDiff does.
+func changedFilesScript() string {
+	return "cd " + goWorkdir + " && { git diff --name-only \"$(cat " + BaseTreeFile + ")\"; " +
+		"git ls-files --others --exclude-standard -z | while IFS= read -r -d '' f; do [ -x \"$f\" ] || printf '%s\\n' \"$f\"; done; } " +
+		"| grep -v '^\\.codegraph/' | sort -u"
+}
+
+func (DiscoveryOracle) ValidateFinalAnswer(ctx context.Context, container *dagger.Container) (bool, error) {
+	changed, err := container.
+		WithWorkdir(goWorkdir).
+		WithExec([]string{"bash", "-c", changedFilesScript()}).
+		Stdout(ctx)
+	if err != nil {
+		return false, err
+	}
+	answer, err := container.Stdout(ctx)
+	if err != nil {
+		return false, err
+	}
+	return ValidateDiscoveryAnswer(answer, nonEmptyLines(changed))
+}
+
+// discoveryErrorFileCap is how many changed file names the edited-files error lists.
+const discoveryErrorFileCap = 10
+
+func nonEmptyLines(text string) []string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// discoverySectionName returns FILES, SYMBOLS or IMPACT when line opens an answer section. The
+// rule is shared with bin/discovery-score (SECTION): optional `#`, `-`, `*`, backticks or spaces
+// before the name, and `*`, backticks or spaces before the colon.
+var discoverySectionPattern = regexp.MustCompile("^[#*`\\- \t]*(FILES|SYMBOLS|IMPACT)[*` \t]*:")
+
+func discoverySectionName(line string) (string, bool) {
+	m := discoverySectionPattern.FindStringSubmatch(line)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// ValidateDiscoveryAnswer is the pure part of DiscoveryOracle: the answer must contain a FILES:
+// section and no file may have changed. The error names up to discoveryErrorFileCap changed files.
+func ValidateDiscoveryAnswer(answer string, changed []string) (bool, error) {
+	if len(changed) > 0 {
+		shown := changed
+		more := ""
+		if len(shown) > discoveryErrorFileCap {
+			more = fmt.Sprintf(" and %d more", len(shown)-discoveryErrorFileCap)
+			shown = shown[:discoveryErrorFileCap]
+		}
+		return false, fmt.Errorf("edited files: the discovery agent changed the repository: %s%s", strings.Join(shown, ", "), more)
+	}
+	for _, line := range strings.Split(answer, "\n") {
+		if name, ok := discoverySectionName(line); ok && name == "FILES" {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("discovery answer has no FILES: section")
+}
+
+// DiscoveryTasks are the go fixtures (GoTasks) asked for discovery instead of a fix: the same
+// repo, commit and problem, a different prompt, no test patch and no test run.
+var DiscoveryTasks = discoveryTasksOf(GoTasks)
+
+func discoveryTasksOf(tasks []FixTask) []FixTask {
+	out := make([]FixTask, len(tasks))
+	for i, t := range tasks {
+		t.ProblemStatement = DiscoveryPrompt(t.ProblemStatement)
+		t.TestEnv = DiscoveryTestEnv{}
+		t.Oracle = DiscoveryOracle{}
+		out[i] = t
+	}
+	return out
+}

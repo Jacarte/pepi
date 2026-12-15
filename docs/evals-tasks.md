@@ -350,6 +350,32 @@ In `base` the hook blocks `session_start` for up to 60s while it initializes the
 timeouts of `base` are affected too, not only the wall clock. `codegraphCalls` counts the parent's `codegraph_*` calls
 only: calls made inside subagents are not recorded.
 
+## Codegraph discovery ablation
+
+The `forcecg` arm (`--force-codegraph`, run id `@forcecg`) runs `base` with a mandatory section appended to the
+container's `AGENTS.md`: before any grep, find, cat, `ls -R` or read of source, the agent must call `codegraph_explore`
+or `codegraph_search`, then `codegraph_node`, `codegraph_callers`, `codegraph_callees` or `codegraph_impact`; bash and
+grep are for literal text and exact lines before an edit. It is eval-only (rejected with `PiSetup.Bake` and for the
+judge), and it combines with `--force-delegation` (delegation section first, run id `@forced@forcecg`). Combined with
+`--without-package=pi-codegraph-ensure` (`nohook`) it runs without an index, since the hook that builds it is removed.
+Compare it with `base` and `nohook`: `SUITES=go TASKS=g1 ARMS="base nohook forcecg" RUN_ARMS=forcecg RUNS=3 ./test_all.sh`.
+
+## Discovery suite
+
+The go-suite evals measure fixing, and an agent that greps the symbol named in the prompt passes without
+codegraph. The `discovery` suite (`--suite=discovery`, run id `@discovery`, `@only=...` with `--task-names`) asks
+the same g1..g5 problems for the files and functions to change, with no fix and no test run. The prompt is the
+problem followed by the answer format: `FILES:` (max 12), `SYMBOLS:` as `path::Function` (max 20) and `IMPACT:` as
+`path::Function` (max 20). It must not edit the repo. A run is valid when the answer has a `FILES:` section and the
+working tree is unchanged (otherwise `edited files` is the validation error).
+
+The answers are scored after the runs, with no LLM, by `bin/discovery-score` against the golden patches: file and
+function recall and precision (non-test files only), IMPACT count, tokens, turns, cost, and codegraph versus bash calls.
+`SUITES=discovery TASKS=g1,g2,g3,g4,g5 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh` prints the markdown table
+in `evals_cache/discovery-score-*.md`. Run it by hand on any cached files with
+`bin/discovery-score --arm base=<file> --arm nohook=<file>`, and `bin/discovery-score --arm x=<file> --ground-truth`
+prints the ground truth it extracts. Wall clock is not in the cached files and is reported as n/a.
+
 ## Code metrics
 
 Each Go task run also reports how verbose the agent's change is. The numbers are
@@ -558,7 +584,11 @@ dagger call daggervals compare-runs \
 ```
 
 `--dry-run` on `compare-runs` prints the aggregate and the prompt without calling a model.
-`--tasks-repo` and `--tasks-token` select another or a private tasks repo, `--hippocampus-ref`
+
+`--suite go --task-names g1` runs only the named Go tasks (g1 to g5, the fixture dir names); unknown
+names fail with the list of valid ones. The run id gets `@go@only=<names>` after `@go`; without a
+filter the id is the plain `@go` one. `--task-names` is still rejected for the rust and all suites.
+`--tasks-repo` and `--tasks-token` select another or a private tasks repo; `--tasks-dir` runs a local checkout instead (exclusive with `--tasks-repo` and `--tasks-ref`; the run id gets `@tasks@dir-<digest>`), `--hippocampus-ref`
 another memory server image tag, and `--memory-fixture=false` the `nofx` arm.
 `--global-skills` and `--without-skill` add the skill ablation (see [Skill ablation](#skill-ablation)).
 `grade-task` grades a workspace against one task's hidden milestones without an agent and

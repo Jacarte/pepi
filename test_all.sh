@@ -7,11 +7,27 @@
 #   nohook  = base without the local package pi-codegraph-ensure in settings.json (--without-package; run id
 #             suffix @nopkg-pi-codegraph-ensure). The package is the auto-index hook: the codegraph tools stay.
 #             With SKILL set it also stages the skills, like base.
+#   forcecg = profile bedrock + --force-codegraph (mandatory codegraph-first discovery rule in AGENTS.md; run id
+#             suffix @forcecg). Compare it with base and nohook; the nohook+forcecg combination has no index.
+#   scoutnohook = forcescout without the codegraph hook (scout subagent with no index; run id @forcescout@nopkg-pi-codegraph-ensure)
+#   forcescout = profile bedrock + --force-scout (the parent must delegate discovery to the scout subagent, which
+#             starts with the codegraph tools; run id suffix @forcescout). Discovery suite: the scout children's
+#             tool calls are counted apart (codegraphCallsChildren in bin/discovery-score).
 #
-# Subset: SUITES="all tasks" (default; all = rust + go, tasks = the tasks repo) and TASKS=<comma names> filter the
-# tasks suite (--task-names). Example, base and nohook on two tasks, five runs each, one arm per terminal:
+# Subset: SUITES="all tasks" (default; all = rust + go, tasks = the tasks repo, go = the Go tasks g1..g5) and
+# TASKS=<comma names> filter the tasks suite or the go suite (--task-names). Example, base and nohook on two tasks,
+# five runs each, one arm per terminal:
 #   SUITES=tasks TASKS=legacy-monolith,memory-stale-doc ARMS="base nohook" RUN_ARMS=base RUNS=5 ./test_all.sh
 #   SUITES=tasks TASKS=legacy-monolith,memory-stale-doc ARMS="base nohook" RUN_ARMS=nohook RUNS=5 ./test_all.sh
+# Go suite on one task, base and nohook, three runs each (the same run-id suffix @go@only=g1 for both arms):
+#   SUITES=go TASKS=g1 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh
+# Codegraph-first arm against cached base and nohook (the compare reads their cached files):
+#   SUITES=go TASKS=g1 ARMS="base nohook forcecg" RUN_ARMS=forcecg RUNS=3 ./test_all.sh
+# Scout-delegation arm against cached base (discovery suite, one task, one run):
+#   SUITES=discovery TASKS=g3 ARMS="base forcescout" RUN_ARMS=forcescout RUNS=1 ./test_all.sh
+# Discovery (no fix: the agent lists the files, functions and dependents to change; scored after the runs
+# against the golden patches by bin/discovery-score, no LLM; the report is a markdown table, not compare-runs):
+#   SUITES=discovery TASKS=g1,g2,g3,g4,g5 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh
 # Each invocation compares only when every cached run of ARMS exists, so the last one to finish prints the report.
 # The fixed names (base-t, nohook-t) stay the same across both invocations, so the cache is shared.
 #
@@ -28,7 +44,7 @@
 #
 # Usage: ./test_all.sh [TASKS_REF]      env: RUNS=3  ARMS="base forced"  RUN_ARMS=forced  FIXED_PREFIX=v2
 #   SKILL=<name> SKILLS_DIR=~/.agents/skills RUNS_NOSKILL=$RUNS  (skill ablation, see above)
-#   SUITES="all tasks"  TASKS=<comma names>  (subset, see above; TASKS needs the tasks suite)
+#   SUITES="all tasks"  TASKS=<comma names>  (subset, see above; TASKS needs the tasks, go or discovery suite)
 #   FIXED_PREFIX=<p> prefixes every cache id (<p>-base, ...): a guaranteed fresh run, no cache reuse.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -39,22 +55,25 @@ RUNS=${RUNS:-3}
 ARMS=${ARMS:-"base forced"}   # arms in the comparison
 RUN_ARMS=${RUN_ARMS:-$ARMS}   # arms to execute (cached ones are skipped by the engine anyway)
 CACHE=./evals_cache
-COMPARE_ORDER="base forced noskill nohook"   # first present arm = baseline
-SUITES=${SUITES:-"all tasks"}   # suites to run: all (rust + go), tasks
-TASKS=${TASKS:-}                # tasks-suite filter (comma-separated names); empty: every task
+COMPARE_ORDER="base forced noskill nohook forcecg forcescout scoutnohook"   # first present arm = baseline
+SUITES=${SUITES:-"all tasks"}   # suites to run: all (rust + go), tasks, go, discovery
+TASKS=${TASKS:-}                # tasks or go suite filter (comma-separated names); empty: every task
 SKILLS_DIR=${SKILLS_DIR:-$HOME/.agents/skills}   # host dir of the global skills (local runs only)
 REPO_SKILLS_DIR=${REPO_SKILLS_DIR:-$PWD/skills}  # this repo's skills: merged over SKILLS_DIR, so SKILL may be either
 SKILL=${SKILL:-}                              # skill of the ablation: noskill removes it
 RUNS_NOSKILL=${RUNS_NOSKILL:-$RUNS}
 
 # bash 3.2 (macOS) has no associative arrays: map arms with case.
-arm_check() { case $1 in base|forced|noskill|nohook) ;; *) echo "unknown arm: $1" >&2; exit 1;; esac; }
+arm_check() { case $1 in base|forced|noskill|nohook|forcecg|forcescout|scoutnohook) ;; *) echo "unknown arm: $1" >&2; exit 1;; esac; }
 profile_of() { echo bedrock; }
 fixed_of()   { printf %s "${FIXED_PREFIX:+$FIXED_PREFIX-}$1"; }
 # The skill arms stage the global skills; noskill also removes SKILL. Empty SKILL: no skill staging.
 flags_of()   { case $1 in
   forced) if [[ -n $SKILL ]]; then echo "--force-delegation --global-skills=$SKILLS_DIR"; else echo "--force-delegation"; fi;;
   base) if [[ -n $SKILL ]]; then echo "--global-skills=$SKILLS_DIR"; fi;;
+  forcecg) if [[ -n $SKILL ]]; then echo "--force-codegraph --global-skills=$SKILLS_DIR"; else echo "--force-codegraph"; fi;;
+  forcescout) if [[ -n $SKILL ]]; then echo "--force-scout --global-skills=$SKILLS_DIR"; else echo "--force-scout"; fi;;
+  scoutnohook) echo "--force-scout --without-package=pi-codegraph-ensure";;
   noskill) echo "--global-skills=$SKILLS_DIR --without-skill=$SKILL";;
   nohook) if [[ -n $SKILL ]]; then echo "--global-skills=$SKILLS_DIR --without-package=pi-codegraph-ensure"; else echo "--without-package=pi-codegraph-ensure"; fi;;
   *) echo "";; esac; }
@@ -62,6 +81,9 @@ flags_of()   { case $1 in
 suffix_of()  { case $1 in
   forced) if [[ -n $SKILL ]]; then echo "@forced@skills"; else echo "@forced"; fi;;
   base) if [[ -n $SKILL ]]; then echo "@skills"; fi;;
+  forcecg) if [[ -n $SKILL ]]; then echo "@forcecg@skills"; else echo "@forcecg"; fi;;
+  forcescout) if [[ -n $SKILL ]]; then echo "@forcescout@skills"; else echo "@forcescout"; fi;;
+  scoutnohook) echo "@forcescout@nopkg-pi-codegraph-ensure";;
   noskill) echo "@skills@noskill-$SKILL";;
   nohook) if [[ -n $SKILL ]]; then echo "@skills@nopkg-pi-codegraph-ensure"; else echo "@nopkg-pi-codegraph-ensure"; fi;;
   *) echo "";; esac; }
@@ -90,8 +112,8 @@ evals() { # $1=profile $2=fixed id $3=flags (word-split on purpose) $4=runs, res
     cache export --path="$CACHE"
 }
 
-for s in $SUITES; do case $s in all|tasks) ;; *) echo "unknown suite: $s (all or tasks)" >&2; exit 1;; esac; done
-[[ -z $TASKS || " $SUITES " == *" tasks "* ]] || { echo "TASKS needs the tasks suite in SUITES" >&2; exit 1; }
+for s in $SUITES; do case $s in all|tasks|go|discovery) ;; *) echo "unknown suite: $s (all, tasks, go or discovery)" >&2; exit 1;; esac; done
+[[ -z $TASKS || " $SUITES " == *" tasks "* || " $SUITES " == *" go "* || " $SUITES " == *" discovery "* ]] || { echo "TASKS needs the tasks, go or discovery suite in SUITES" >&2; exit 1; }
 # The task filter as the module names it: sorted, unique (the run id suffix @only=<names>).
 ONLY=$(tr ',' '\n' <<< "$TASKS" | sed '/^[[:space:]]*$/d; s/^[[:space:]]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u | paste -sd, -)
 
@@ -100,6 +122,10 @@ for a in $RUN_ARMS; do
   for s in $SUITES; do
     if [[ $s == all ]]; then
       echo "=== $a ($p $fl): rust + go ===";  evals "$p" "$f" "$fl" "$n" --suite=all
+    elif [[ $s == go ]]; then
+      echo "=== $a ($p $fl): go${TASKS:+ ($TASKS)} ===";  evals "$p" "$f" "$fl" "$n" --suite=go ${TASKS:+--task-names="$TASKS"}
+    elif [[ $s == discovery ]]; then
+      echo "=== $a ($p $fl): discovery${TASKS:+ ($TASKS)} ===";  evals "$p" "$f-d" "$fl" "$n" --suite=discovery ${TASKS:+--task-names="$TASKS"}
     else
       echo "=== $a ($p $fl): tasks${TASKS:+ ($TASKS)} ===";  evals "$p" "$f-t" "$fl" "$n" --suite=tasks --tasks-ref="$REF" ${TASKS:+--task-names="$TASKS"}
     fi
@@ -109,7 +135,7 @@ done
 # Compare per suite. compare-runs needs --labels: same label = repeats of one arm, the first label is
 # the baseline. File names are exactly the cached run ids. Reports are timestamped, never overwritten.
 compare() { # $1=suite name  $2=run id template: %s=fixed id, %s=run part, then the arm's suffix is appended
-  local files=() labels=() a f i n run file missing="" missing_ran=""
+  local files=() labels=() a f i n run file base cmp_dir="" missing="" missing_ran=""
   for a in $COMPARE_ORDER; do
     [[ " $ARMS " == *" $a "* ]] || continue
     f=$(fixed_of "$a"); n=$(runs_of "$a")
@@ -128,15 +154,36 @@ compare() { # $1=suite name  $2=run id template: %s=fixed id, %s=run part, then 
   # this invocation ran will not appear, so fail.
   if [[ -n $missing_ran ]]; then echo "compare $1: cached run missing for an arm run here:$missing_ran" >&2; exit 1; fi
   if [[ -n $missing ]]; then echo "compare $1 skipped, not cached yet:$missing"; return 0; fi
+  if [[ $1 == discovery ]]; then
+    # The discovery runs are scored on their cached files (no LLM, no compare-runs); the files keep their names.
+    local out="$CACHE/discovery-score-$(date +%Y%m%d-%H%M%S).md" arm_args=() idx
+    for idx in "${!files[@]}"; do arm_args+=(--arm "${labels[$idx]}=${files[$idx]}"); done
+    bin/discovery-score "${arm_args[@]}" > "$out"
+    echo "report: $out"
+    return 0
+  fi
   local IFS=,; local joined_labels="${labels[*]}"; unset IFS
-  local args=(); for x in "${files[@]}"; do args+=(--files="$x"); done
-  local out="$CACHE/compare-$1-$(date +%Y%m%d-%H%M%S).md"
+  # dagger splits --files on commas: a name with a comma (a task filter of two or more names) is copied
+  # to a comma-free name in a temp dir first.
+  local args=(); for x in "${files[@]}"; do
+    base=$(basename "$x")
+    if [[ $base == *,* ]]; then
+      [[ -n $cmp_dir ]] || { mkdir -p "$CACHE/_cmp"; cmp_dir=$(mktemp -d "$CACHE/_cmp/compare.XXXXXX"); }
+      cp "$x" "$cmp_dir/${base//,/_}"; x="$cmp_dir/${base//,/_}"
+    fi
+    args+=(--files="$x")
+  done
+  local out="$CACHE/compare-$1-$(date +%Y%m%d-%H%M%S).md" status=0
   dagger call daggervals compare-runs \
     --auth=file://./auth.json --agent-env=file://./.env --agent-profile=bedrock \
-    "${args[@]}" --labels="$joined_labels" > "$out"
+    "${args[@]}" --labels="$joined_labels" > "$out" || status=$?
+  [[ -z $cmp_dir ]] || rm -rf "$cmp_dir"
+  [[ $status == 0 ]] || exit "$status"
   echo "report: $out"
 }
 for s in $SUITES; do
   if [[ $s == all ]]; then compare all '%s%s@all'
+  elif [[ $s == go ]]; then compare go "%s%s@go${ONLY:+@only=$ONLY}"
+  elif [[ $s == discovery ]]; then compare discovery "%s-d%s@discovery${ONLY:+@only=$ONLY}"
   else compare tasks "%s-t%s@tasks@$SHA12${ONLY:+@only=$ONLY}"; fi
 done
