@@ -30,6 +30,9 @@ type PiSetup struct {
 	// ForceScout appends the mandatory scout discovery section to AGENTS.md (see forcedScoutSection).
 	// It runs after ForceCodegraph's section. Resolve must run first.
 	ForceScout bool
+	// PrebuiltIndex builds the CodeGraph index of the discovery checkout before the agent starts
+	// (see task.DiscoveryTestEnv). Eval-only, like ForceDelegation; it changes no AGENTS.md.
+	PrebuiltIndex bool
 	// GlobalSkills are the skills staged at ~/.agents/skills, one folder per skill with a SKILL.md
 	// (see applySkills). Nil stages none. Eval-only, like ForceDelegation.
 	GlobalSkills *dagger.Directory

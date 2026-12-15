@@ -13,6 +13,13 @@
 #   forcescout = profile bedrock + --force-scout (the parent must delegate discovery to the scout subagent, which
 #             starts with the codegraph tools; run id suffix @forcescout). Discovery suite: the scout children's
 #             tool calls are counted apart (codegraphCallsChildren in bin/discovery-score).
+#   archnoindex / archindexed / archforced = arch suite (one architecture question per repo, answered by the
+#             main agent, no subagents; measured, not graded). archnoindex: no codegraph hook, no index (run id
+#             suffix @nopkg-pi-codegraph-ensure). archindexed: --prebuilt-index (@prebuilt). archforced:
+#             --prebuilt-index --force-codegraph (@forcecg@prebuilt). Scored by bin/arch-score, not compare-runs.
+#   scoutprebuilt = forcescout with the CodeGraph index built before the agent starts (--prebuilt-index; run id
+#             suffix @forcescout@prebuilt). Discovery suite only: the best case of a warm index. The build (codegraph
+#             init in the task env, after the checkout) runs before pi starts, but in the same exec as the measured run.
 #
 # Subset: SUITES="all tasks" (default; all = rust + go, tasks = the tasks repo, go = the Go tasks g1..g5) and
 # TASKS=<comma names> filter the tasks suite or the go suite (--task-names). Example, base and nohook on two tasks,
@@ -28,6 +35,9 @@
 # Discovery (no fix: the agent lists the files, functions and dependents to change; scored after the runs
 # against the golden patches by bin/discovery-score, no LLM; the report is a markdown table, not compare-runs):
 #   SUITES=discovery TASKS=g1,g2,g3,g4,g5 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh
+# Arch (one architecture question per repo, main agent only, no grading; mean, min-max and the README-style
+# median table by bin/arch-score). Arms archnoindex, archindexed, archforced (see above):
+#   SUITES=arch TASKS=a2 ARMS="archnoindex archindexed archforced" RUN_ARMS="archnoindex archindexed archforced" RUNS=1 FIXED_PREFIX=archpilot ./test_all.sh
 # Each invocation compares only when every cached run of ARMS exists, so the last one to finish prints the report.
 # The fixed names (base-t, nohook-t) stay the same across both invocations, so the cache is shared.
 #
@@ -55,7 +65,7 @@ RUNS=${RUNS:-3}
 ARMS=${ARMS:-"base forced"}   # arms in the comparison
 RUN_ARMS=${RUN_ARMS:-$ARMS}   # arms to execute (cached ones are skipped by the engine anyway)
 CACHE=./evals_cache
-COMPARE_ORDER="base forced noskill nohook forcecg forcescout scoutnohook"   # first present arm = baseline
+COMPARE_ORDER="base forced noskill nohook forcecg forcescout scoutnohook scoutprebuilt archnoindex archindexed archforced"   # first present arm = baseline
 SUITES=${SUITES:-"all tasks"}   # suites to run: all (rust + go), tasks, go, discovery
 TASKS=${TASKS:-}                # tasks or go suite filter (comma-separated names); empty: every task
 SKILLS_DIR=${SKILLS_DIR:-$HOME/.agents/skills}   # host dir of the global skills (local runs only)
@@ -64,7 +74,7 @@ SKILL=${SKILL:-}                              # skill of the ablation: noskill r
 RUNS_NOSKILL=${RUNS_NOSKILL:-$RUNS}
 
 # bash 3.2 (macOS) has no associative arrays: map arms with case.
-arm_check() { case $1 in base|forced|noskill|nohook|forcecg|forcescout|scoutnohook) ;; *) echo "unknown arm: $1" >&2; exit 1;; esac; }
+arm_check() { case $1 in base|forced|noskill|nohook|forcecg|forcescout|scoutnohook|scoutprebuilt|archnoindex|archindexed|archforced) ;; *) echo "unknown arm: $1" >&2; exit 1;; esac; }
 profile_of() { echo bedrock; }
 fixed_of()   { printf %s "${FIXED_PREFIX:+$FIXED_PREFIX-}$1"; }
 # The skill arms stage the global skills; noskill also removes SKILL. Empty SKILL: no skill staging.
@@ -74,6 +84,10 @@ flags_of()   { case $1 in
   forcecg) if [[ -n $SKILL ]]; then echo "--force-codegraph --global-skills=$SKILLS_DIR"; else echo "--force-codegraph"; fi;;
   forcescout) if [[ -n $SKILL ]]; then echo "--force-scout --global-skills=$SKILLS_DIR"; else echo "--force-scout"; fi;;
   scoutnohook) echo "--force-scout --without-package=pi-codegraph-ensure";;
+  scoutprebuilt) echo "--force-scout --prebuilt-index";;
+  archnoindex) echo "--without-package=pi-codegraph-ensure";;
+  archindexed) echo "--prebuilt-index";;
+  archforced) echo "--prebuilt-index --force-codegraph";;
   noskill) echo "--global-skills=$SKILLS_DIR --without-skill=$SKILL";;
   nohook) if [[ -n $SKILL ]]; then echo "--global-skills=$SKILLS_DIR --without-package=pi-codegraph-ensure"; else echo "--without-package=pi-codegraph-ensure"; fi;;
   *) echo "";; esac; }
@@ -84,6 +98,10 @@ suffix_of()  { case $1 in
   forcecg) if [[ -n $SKILL ]]; then echo "@forcecg@skills"; else echo "@forcecg"; fi;;
   forcescout) if [[ -n $SKILL ]]; then echo "@forcescout@skills"; else echo "@forcescout"; fi;;
   scoutnohook) echo "@forcescout@nopkg-pi-codegraph-ensure";;
+  scoutprebuilt) echo "@forcescout@prebuilt";;
+  archnoindex) echo "@nopkg-pi-codegraph-ensure";;
+  archindexed) echo "@prebuilt";;
+  archforced) echo "@forcecg@prebuilt";;
   noskill) echo "@skills@noskill-$SKILL";;
   nohook) if [[ -n $SKILL ]]; then echo "@skills@nopkg-pi-codegraph-ensure"; else echo "@nopkg-pi-codegraph-ensure"; fi;;
   *) echo "";; esac; }
@@ -112,8 +130,8 @@ evals() { # $1=profile $2=fixed id $3=flags (word-split on purpose) $4=runs, res
     cache export --path="$CACHE"
 }
 
-for s in $SUITES; do case $s in all|tasks|go|discovery) ;; *) echo "unknown suite: $s (all, tasks, go or discovery)" >&2; exit 1;; esac; done
-[[ -z $TASKS || " $SUITES " == *" tasks "* || " $SUITES " == *" go "* || " $SUITES " == *" discovery "* ]] || { echo "TASKS needs the tasks, go or discovery suite in SUITES" >&2; exit 1; }
+for s in $SUITES; do case $s in all|tasks|go|discovery|arch) ;; *) echo "unknown suite: $s (all, tasks, go, discovery or arch)" >&2; exit 1;; esac; done
+[[ -z $TASKS || " $SUITES " == *" tasks "* || " $SUITES " == *" go "* || " $SUITES " == *" discovery "* || " $SUITES " == *" arch "* ]] || { echo "TASKS needs the tasks, go, discovery or arch suite in SUITES" >&2; exit 1; }
 # The task filter as the module names it: sorted, unique (the run id suffix @only=<names>).
 ONLY=$(tr ',' '\n' <<< "$TASKS" | sed '/^[[:space:]]*$/d; s/^[[:space:]]*//; s/[[:space:]]*$//' | LC_ALL=C sort -u | paste -sd, -)
 
@@ -126,6 +144,8 @@ for a in $RUN_ARMS; do
       echo "=== $a ($p $fl): go${TASKS:+ ($TASKS)} ===";  evals "$p" "$f" "$fl" "$n" --suite=go ${TASKS:+--task-names="$TASKS"}
     elif [[ $s == discovery ]]; then
       echo "=== $a ($p $fl): discovery${TASKS:+ ($TASKS)} ===";  evals "$p" "$f-d" "$fl" "$n" --suite=discovery ${TASKS:+--task-names="$TASKS"}
+    elif [[ $s == arch ]]; then
+      echo "=== $a ($p $fl): arch${TASKS:+ ($TASKS)} ===";  evals "$p" "$f-a" "$fl" "$n" --suite=arch ${TASKS:+--task-names="$TASKS"}
     else
       echo "=== $a ($p $fl): tasks${TASKS:+ ($TASKS)} ===";  evals "$p" "$f-t" "$fl" "$n" --suite=tasks --tasks-ref="$REF" ${TASKS:+--task-names="$TASKS"}
     fi
@@ -154,6 +174,14 @@ compare() { # $1=suite name  $2=run id template: %s=fixed id, %s=run part, then 
   # this invocation ran will not appear, so fail.
   if [[ -n $missing_ran ]]; then echo "compare $1: cached run missing for an arm run here:$missing_ran" >&2; exit 1; fi
   if [[ -n $missing ]]; then echo "compare $1 skipped, not cached yet:$missing"; return 0; fi
+  if [[ $1 == arch ]]; then
+    # The arch runs are measured on their cached files (no LLM, no compare-runs); the files keep their names.
+    local out="$CACHE/arch-score-$(date +%Y%m%d-%H%M%S).md" arm_args=() idx
+    for idx in "${!files[@]}"; do arm_args+=(--arm "${labels[$idx]}=${files[$idx]}"); done
+    bin/arch-score "${arm_args[@]}" > "$out"
+    echo "report: $out"
+    return 0
+  fi
   if [[ $1 == discovery ]]; then
     # The discovery runs are scored on their cached files (no LLM, no compare-runs); the files keep their names.
     local out="$CACHE/discovery-score-$(date +%Y%m%d-%H%M%S).md" arm_args=() idx
@@ -185,5 +213,6 @@ for s in $SUITES; do
   if [[ $s == all ]]; then compare all '%s%s@all'
   elif [[ $s == go ]]; then compare go "%s%s@go${ONLY:+@only=$ONLY}"
   elif [[ $s == discovery ]]; then compare discovery "%s-d%s@discovery${ONLY:+@only=$ONLY}"
+  elif [[ $s == arch ]]; then compare arch "%s-a%s@arch${ONLY:+@only=$ONLY}"
   else compare tasks "%s-t%s@tasks@$SHA12${ONLY:+@only=$ONLY}"; fi
 done

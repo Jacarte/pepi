@@ -276,13 +276,13 @@ func (r *Daggervals) CompareRuns(ctx context.Context, files []*File, opts ...Dag
 // DaggervalsEvalsOpts contains options for Daggervals.Evals
 type DaggervalsEvalsOpts struct {
 	Fixed string
-	// Task suite to run: rust (default), go, discovery, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery.
+	// Task suite to run: rust (default), go, discovery, arch, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery. arch asks one architecture question per repo (a1..a5), answered in plain text: the run id gets @arch.
 	Suite string
 	// Git repo of the tasks suite (suite=tasks). Default: https://github.com/Jacarte/pepi-eval-tasks.git
 	TasksRepo string
 	// Branch or commit sha of the tasks repo; required with suite=tasks unless tasksDir is set. The resolved sha is part of the run id.
 	TasksRef string
-	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5). Empty means every supported task.
+	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5, or suite=arch with names a1..a5). Empty means every supported task.
 	TaskNames string
 	// Token to fetch a private tasks repo (suite=tasks). Unset means an anonymous clone. Only the git fetch uses it.
 	TasksToken *Secret
@@ -308,6 +308,8 @@ type DaggervalsEvalsOpts struct {
 	ForceCodegraph bool
 	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
 	ForceScout bool
+	// Build the CodeGraph index of the discovery or arch checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery and arch suites only. The run id gets @prebuilt.
+	PrebuiltIndex bool
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
 	GlobalSkills *Directory
 	// Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.
@@ -381,6 +383,10 @@ func (r *Daggervals) Evals(auth *Secret, agentEnv *File, agentProfile string, ca
 		// `forceScout` optional argument
 		if !querybuilder.IsZeroValue(opts[i].ForceScout) {
 			q = q.Arg("forceScout", opts[i].ForceScout)
+		}
+		// `prebuiltIndex` optional argument
+		if !querybuilder.IsZeroValue(opts[i].PrebuiltIndex) {
+			q = q.Arg("prebuiltIndex", opts[i].PrebuiltIndex)
 		}
 		// `globalSkills` optional argument
 		if !querybuilder.IsZeroValue(opts[i].GlobalSkills) {

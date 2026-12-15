@@ -299,10 +299,12 @@ func TestValidateTasksSuiteArgs(t *testing.T) {
 		{"tasks dir with go suite", "go", "", "", "", true, "only valid with suite=tasks"},
 		{"task names with go suite", "go", "", "", "g1", false, ""},
 		{"task names with discovery suite", "discovery", "", "", "g1", false, ""},
+		{"task names with arch suite", "arch", "", "", "a1", false, ""},
+		{"tasks dir with arch suite", "arch", "", "", "", true, "only valid with suite=tasks"},
 		{"tasks dir with discovery suite", "discovery", "", "", "", true, "only valid with suite=tasks"},
-		{"task names with all suite", "all", "", "", "g1", false, "only valid with suite=tasks, suite=go or suite=discovery"},
-		{"task names with rust suite", "rust", "", "", "r1", false, "only valid with suite=tasks, suite=go or suite=discovery"},
-		{"task names with default suite", "", "", "", "a", false, "only valid with suite=tasks, suite=go or suite=discovery"},
+		{"task names with all suite", "all", "", "", "g1", false, "only valid with suite=tasks, suite=go, suite=discovery or suite=arch"},
+		{"task names with rust suite", "rust", "", "", "r1", false, "only valid with suite=tasks, suite=go, suite=discovery or suite=arch"},
+		{"task names with default suite", "", "", "", "a", false, "only valid with suite=tasks, suite=go, suite=discovery or suite=arch"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

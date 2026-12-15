@@ -179,6 +179,36 @@ func TestAblationRunIDSuffix(t *testing.T) {
 	}
 }
 
+// The full ablation suffix puts @prebuilt after the force suffixes and before the skill and
+// package suffixes, and is empty with every flag off.
+func TestAblationSuffixOrderWithPrebuiltIndex(t *testing.T) {
+	if got := PrebuiltIndexRunIDSuffix(false); got != "" {
+		t.Fatalf("flag off: %q", got)
+	}
+	if got := PrebuiltIndexRunIDSuffix(true); got != "@prebuilt" {
+		t.Fatalf("flag on: %q", got)
+	}
+	all := &PiSetup{ForceScout: true, PrebuiltIndex: true, GlobalSkills: &dagger.Directory{}, WithoutPackage: "pi-codegraph-ensure"}
+	want := "@forcescout@prebuilt@skills@nopkg-pi-codegraph-ensure"
+	if got := all.ablationSuffix(); got != want {
+		t.Fatalf("suffix %q, want %q", got, want)
+	}
+	if got := (&PiSetup{}).ablationSuffix(); got != "" {
+		t.Fatalf("flags off: suffix %q", got)
+	}
+}
+
+// The judge never runs with --prebuilt-index.
+func TestJudgeDropsPrebuiltIndex(t *testing.T) {
+	agent := &PiSetup{Profile: "bedrock", PrebuiltIndex: true}
+	if agent.WithoutAblations().PrebuiltIndex {
+		t.Fatal("judge keeps --prebuilt-index")
+	}
+	if !agent.PrebuiltIndex {
+		t.Fatal("agent lost --prebuilt-index")
+	}
+}
+
 // With the flag off the setup id is the sha256 of the same bytes as before the flag existed, and
 // the flag has its own id.
 func TestSetupIdWithoutAblationIsUnchanged(t *testing.T) {
@@ -313,29 +343,31 @@ func TestJudgeSetupHasNoAblations(t *testing.T) {
 // --without-package is eval-only too, and its name must be plain.
 func TestSkillFlagChecks(t *testing.T) {
 	for _, tt := range []struct {
-		name                               string
-		force, forcecg, forcescout, staged bool
-		without, withoutPackage            string
-		bake, wantError                    bool
+		name                                         string
+		force, forcecg, forcescout, prebuilt, staged bool
+		without, withoutPackage                      string
+		bake, wantError                              bool
 	}{
-		{"flags off", false, false, false, false, "", "", false, false},
-		{"skills staged", false, false, false, true, "", "", false, false},
-		{"skill removed", false, false, false, true, "grill-me", "", false, false},
-		{"skill removed without staged skills", false, false, false, false, "grill-me", "", false, true},
-		{"invalid skill name", false, false, false, true, "../grill-me", "", false, true},
-		{"baked skills", false, false, false, true, "", "", true, true},
-		{"baked without-skill", false, false, false, true, "grill-me", "", true, true},
-		{"package removed", false, false, false, false, "", "pi-codegraph-ensure", false, false},
-		{"package removed with skills and force", true, false, false, true, "grill-me", "pi-codegraph-ensure", false, false},
-		{"force-codegraph with the package removed", false, true, false, false, "", "pi-codegraph-ensure", false, false},
-		{"force-codegraph with both forced sections", true, true, false, false, "", "", false, false},
-		{"baked without-package", false, false, false, false, "", "pi-codegraph-ensure", true, true},
-		{"baked force-codegraph", false, true, false, false, "", "", true, true},
-		{"invalid package name", false, false, false, false, "", "../pi-codegraph-ensure", false, true},
-		{"package name with a version", false, false, false, false, "", "pi-subagents@0.78.0", false, true},
+		{"flags off", false, false, false, false, false, "", "", false, false},
+		{"skills staged", false, false, false, false, true, "", "", false, false},
+		{"skill removed", false, false, false, false, true, "grill-me", "", false, false},
+		{"skill removed without staged skills", false, false, false, false, false, "grill-me", "", false, true},
+		{"invalid skill name", false, false, false, false, true, "../grill-me", "", false, true},
+		{"baked skills", false, false, false, false, true, "", "", true, true},
+		{"baked without-skill", false, false, false, false, true, "grill-me", "", true, true},
+		{"package removed", false, false, false, false, false, "", "pi-codegraph-ensure", false, false},
+		{"package removed with skills and force", true, false, false, false, true, "grill-me", "pi-codegraph-ensure", false, false},
+		{"force-codegraph with the package removed", false, true, false, false, false, "", "pi-codegraph-ensure", false, false},
+		{"force-codegraph with both forced sections", true, true, false, false, false, "", "", false, false},
+		{"baked without-package", false, false, false, false, false, "", "pi-codegraph-ensure", true, true},
+		{"baked force-codegraph", false, true, false, false, false, "", "", true, true},
+		{"invalid package name", false, false, false, false, false, "", "../pi-codegraph-ensure", false, true},
+		{"package name with a version", false, false, false, false, false, "", "pi-subagents@0.78.0", false, true},
+		{"prebuilt index", false, false, false, true, false, "", "", false, false},
+		{"baked prebuilt index", false, false, false, true, false, "", "", true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkAblationFlags(tt.force, tt.forcecg, tt.forcescout, tt.staged, tt.without, tt.withoutPackage, tt.bake)
+			err := checkAblationFlags(tt.force, tt.forcecg, tt.forcescout, tt.prebuilt, tt.staged, tt.without, tt.withoutPackage, tt.bake)
 			if (err != nil) != tt.wantError {
 				t.Fatalf("error %v, want error %v", err, tt.wantError)
 			}

@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Score cached arch runs (one architecture question per repo, answered by the main agent). No LLM,
+stdlib only. Correctness is not graded: the report measures what an arm costs.
+
+Usage: arch-score --arm LABEL=CACHE_FILE [--arm LABEL=CACHE_FILE ...]
+
+Each CACHE_FILE is a cached run (a JSON array of task outcomes, as in evals_cache). Every entry is
+one task run, matched to its question (a1..a5) by the prompt text (see ARCH_QUESTIONS, mirrored from
+arch_tasks.go). The first label is the baseline of the delta columns.
+
+Per run: parent tool calls (ProcessStats.toolCalls without an agent: subagent children are not
+counted), read calls (tool 'read'), bash calls, codegraph_* calls, other calls (parent minus the
+first three groups), tokens (cacheRead+input+output), cost_usd, turns, wall clock s (wall_clock_s
+of bin/discovery-score), answer length in characters.
+
+Report: per arm mean (min-max over runs) and per task, the delta and percent change against the
+first arm, then the CodeGraph-README style table: the median of tool calls, tokens and cost per arm
+per task.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import statistics
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# wall_clock_s is shared with bin/discovery-score (the timing rule of the judge).
+_loader = importlib.machinery.SourceFileLoader(
+    "discovery_score", os.path.join(ROOT, "bin", "discovery-score"))
+_spec = importlib.util.spec_from_loader("discovery_score", _loader)
+_ds = importlib.util.module_from_spec(_spec)
+_loader.exec_module(_ds)
+wall_clock_s = _ds.wall_clock_s
+
+# Mirrors ArchTasks in .dagger/modules/daggervals/internal/evals/task/arch_tasks.go.
+ARCH_QUESTIONS = {
+    "a1": "How does Terraform build and walk its resource dependency graph when running plan?",
+    "a2": "How does gin route requests through its middleware chain?",
+    "a3": "How does Caddy load its configuration and provision its modules?",
+    "a4": "How does Prometheus scrape a target and append the samples to the TSDB head?",
+    "a5": "How does the kube-scheduler choose a node for a pod (scheduling cycle: filter, score, bind)?",
+}
+REPOS = {"a1": "terraform", "a2": "gin", "a3": "caddy", "a4": "prometheus", "a5": "kubernetes"}
+
+
+def normalize_newlines(text):
+    return text.replace("\r\n", "\n").strip()
+
+
+def task_of(entry):
+    """The arch task name (a1..a5) of a cached entry, by the question its prompt starts with."""
+    prompt = normalize_newlines(entry.get("ProblemStatement") or "")
+    for name, question in ARCH_QUESTIONS.items():
+        if prompt.startswith(question):
+            return name
+    return None
+
+
+def score_entry(entry):
+    usage = entry.get("AgentStats") or {}
+    calls = (entry.get("ProcessStats") or {}).get("toolCalls") or []
+    tools = [c.get("tool", "") for c in calls if not c.get("agent")]
+    reads = sum(1 for t in tools if t == "read")
+    bash = sum(1 for t in tools if t == "bash")
+    codegraph = sum(1 for t in tools if t.startswith("codegraph_"))
+    return {
+        "tool_calls": len(tools),
+        "read_calls": reads,
+        "bash_calls": bash,
+        "codegraph_calls": codegraph,
+        "other_calls": len(tools) - reads - bash - codegraph,
+        "tokens": sum(int(usage.get(k) or 0) for k in ("cacheRead", "input", "output")),
+        "cost_usd": float(usage.get("cost_usd") or 0.0),
+        "turns": int(usage.get("turns") or 0),
+        "wall_s": wall_clock_s(entry.get("ProcessStats")),
+        "answer_chars": len((entry.get("Output") or "").strip()),
+    }
+
+
+# METRICS: (label, key, format). Counts and tokens are shown with no decimals in the per-task table.
+METRICS = [
+    ("tool calls (parent)", "tool_calls", "{:.1f}"),
+    ("read calls", "read_calls", "{:.1f}"),
+    ("bash calls", "bash_calls", "{:.1f}"),
+    ("codegraph_* calls", "codegraph_calls", "{:.1f}"),
+    ("other calls", "other_calls", "{:.1f}"),
+    ("tokens (cacheRead+input+output)", "tokens", "{:,.0f}"),
+    ("cost_usd", "cost_usd", "{:.3f}"),
+    ("turns", "turns", "{:.1f}"),
+    ("wall clock s", "wall_s", "{:.1f}"),
+    ("answer length (chars)", "answer_chars", "{:.0f}"),
+]
+# README-style table: median per arm per task.
+README_METRICS = [
+    ("tool calls", "tool_calls", "{:.1f}"),
+    ("tokens", "tokens", "{:,.0f}"),
+    ("cost_usd", "cost_usd", "{:.3f}"),
+]
+
+
+def values_of(rows, key):
+    return [r[key] for r in rows if r[key] is not None]
+
+
+def summarize(vals, fmt):
+    if not vals:
+        return "n/a"
+    return f"{fmt.format(statistics.fmean(vals))} ({fmt.format(min(vals))}-{fmt.format(max(vals))})"
+
+
+def delta_cells(base_vals, vals, fmt):
+    """Delta of the mean against the baseline, and the percent change; n/a when either is empty."""
+    if not base_vals or not vals:
+        return "n/a", "n/a"
+    base = statistics.fmean(base_vals)
+    mean = statistics.fmean(vals)
+    diff = mean - base
+    pct = f"{(diff / base) * 100:+.1f}%" if base else "n/a"
+    sign = "+" if diff >= 0 else ""
+    return sign + fmt.format(diff), pct
+
+
+def load_arms(specs, ap):
+    arms, order = {}, []
+    for spec in specs:
+        if "=" not in spec:
+            ap.error(f"--arm wants LABEL=FILE, got {spec!r}")
+        label, path = spec.split("=", 1)
+        if label not in arms:
+            arms[label] = []
+            order.append(label)
+        try:
+            with open(path) as f:
+                runs = json.load(f)
+        except OSError as err:
+            ap.error(f"cannot read cached run {path}: {err.strerror}")
+        for entry in runs:
+            name = task_of(entry)
+            if name is None:
+                print(f"warning: {path}: no arch question matches task {entry.get('Task')!r}", file=sys.stderr)
+                continue
+            arms[label].append((name, score_entry(entry)))
+    return arms, order
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--arm", action="append", required=True, metavar="LABEL=FILE")
+    args = ap.parse_args(argv)
+    arms, order = load_arms(args.arm, ap)
+    base = order[0]
+    tasks = sorted({name for label in order for name, _ in arms[label]})
+
+    print(f"## arch: mean (min-max over runs), baseline {base}")
+    print("| metric | " + " | ".join(f"{l} (n={len(arms[l])})" for l in order)
+          + " | " + " | ".join(f"Δ {l} vs {base}" for l in order[1:])
+          + " | " + " | ".join(f"% {l} vs {base}" for l in order[1:]) + " |")
+    print("|---" * (1 + len(order) + 2 * (len(order) - 1)) + "|")
+    for label, key, fmt in METRICS:
+        per = {l: values_of([m for _, m in arms[l]], key) for l in order}
+        cells = [summarize(per[l], fmt) for l in order]
+        deltas, pcts = [], []
+        for l in order[1:]:
+            d, p = delta_cells(per[base], per[l], fmt)
+            deltas.append(d)
+            pcts.append(p)
+        print(f"| {label} | " + " | ".join(cells) + " | " + " | ".join(deltas) + " | " + " | ".join(pcts) + " |")
+
+    print()
+    print("## per task: mean (min-max over runs)")
+    print("| task | repo | arm | " + " | ".join(label for label, _, _ in METRICS) + " |")
+    print("|---|---|---|" + "---|" * len(METRICS))
+    for task in tasks:
+        for l in order:
+            rows = [m for n, m in arms[l] if n == task]
+            if not rows:
+                continue
+            cells = [summarize(values_of(rows, key), fmt) for _, key, fmt in METRICS]
+            print(f"| {task} | {REPOS[task]} | {l} (n={len(rows)}) | " + " | ".join(cells) + " |")
+
+    print()
+    print("## CodeGraph-README style: median per arm per task")
+    print("| task | repo | arm | " + " | ".join(label for label, _, _ in README_METRICS) + " |")
+    print("|---|---|---|" + "---|" * len(README_METRICS))
+    for task in tasks:
+        for l in order:
+            rows = [m for n, m in arms[l] if n == task]
+            if not rows:
+                continue
+            cells = [fmt.format(statistics.median(values_of(rows, key))) for _, key, fmt in README_METRICS]
+            print(f"| {task} | {REPOS[task]} | {l} | " + " | ".join(cells) + " |")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

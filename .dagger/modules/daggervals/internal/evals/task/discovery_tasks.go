@@ -32,14 +32,26 @@ type DiscoveryTestEnv struct {
 	Shallow bool
 	Repo    string
 	Commit  string
+	// PrebuiltIndex, when set, builds the CodeGraph index of the checkout after the base tree is
+	// recorded (see prebuiltIndexScript), so the agent starts with an index (--prebuilt-index).
+	PrebuiltIndex bool
 }
 
+// prebuiltIndexScript builds the CodeGraph index of the workdir. It runs after the base tree is
+// written: .codegraph is untracked and excluded from diffs. A failure stops the test env, so the
+// agent does not start without the index.
+const prebuiltIndexScript = "codegraph init " + goWorkdir + " >/dev/null || { echo 'codegraph init failed' >&2; exit 1; }\n"
+
 func (e DiscoveryTestEnv) Script(ctx context.Context) (string, error) {
-	if !e.Shallow {
-		return fmt.Sprintf("cd %s\n%s\n%s\ngit write-tree > %s\n", goWorkdir, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
+	script := fmt.Sprintf("cd %s\n%s\n%s\ngit write-tree > %s\n", goWorkdir, discoveryHistoryScrub, stageAgentWork, BaseTreeFile)
+	if e.Shallow {
+		script = fmt.Sprintf("mkdir -p %s && cd %s\ngit init -q\ngit remote add origin %s\ngit fetch -q --depth 1 origin %s\ngit checkout -q FETCH_HEAD\n%s\n%s\ngit write-tree > %s\n",
+			goWorkdir, goWorkdir, e.Repo, e.Commit, discoveryHistoryScrub, stageAgentWork, BaseTreeFile)
 	}
-	return fmt.Sprintf("mkdir -p %s && cd %s\ngit init -q\ngit remote add origin %s\ngit fetch -q --depth 1 origin %s\ngit checkout -q FETCH_HEAD\n%s\n%s\ngit write-tree > %s\n",
-		goWorkdir, goWorkdir, e.Repo, e.Commit, discoveryHistoryScrub, stageAgentWork, BaseTreeFile), nil
+	if e.PrebuiltIndex {
+		script += prebuiltIndexScript
+	}
+	return script, nil
 }
 
 // DiscoveryOracle validates a discovery answer: the run must have printed a FILES: section and
@@ -97,17 +109,26 @@ func discoverySectionName(line string) (string, bool) {
 	return m[1], true
 }
 
+// editedFilesError is the error of a run that changed the repo, naming up to discoveryErrorFileCap
+// changed files. agent is the suite name of the run (discovery, arch).
+func editedFilesError(agent string, changed []string) error {
+	if len(changed) == 0 {
+		return nil
+	}
+	shown := changed
+	more := ""
+	if len(shown) > discoveryErrorFileCap {
+		more = fmt.Sprintf(" and %d more", len(shown)-discoveryErrorFileCap)
+		shown = shown[:discoveryErrorFileCap]
+	}
+	return fmt.Errorf("edited files: the %s agent changed the repository: %s%s", agent, strings.Join(shown, ", "), more)
+}
+
 // ValidateDiscoveryAnswer is the pure part of DiscoveryOracle: the answer must contain a FILES:
 // section and no file may have changed. The error names up to discoveryErrorFileCap changed files.
 func ValidateDiscoveryAnswer(answer string, changed []string) (bool, error) {
-	if len(changed) > 0 {
-		shown := changed
-		more := ""
-		if len(shown) > discoveryErrorFileCap {
-			more = fmt.Sprintf(" and %d more", len(shown)-discoveryErrorFileCap)
-			shown = shown[:discoveryErrorFileCap]
-		}
-		return false, fmt.Errorf("edited files: the discovery agent changed the repository: %s%s", strings.Join(shown, ", "), more)
+	if err := editedFilesError("discovery", changed); err != nil {
+		return false, err
 	}
 	for _, line := range strings.Split(answer, "\n") {
 		if name, ok := discoverySectionName(line); ok && name == "FILES" {

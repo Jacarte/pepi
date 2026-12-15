@@ -374,7 +374,32 @@ function recall and precision (non-test files only), IMPACT count, tokens, turns
 `SUITES=discovery TASKS=g1,g2,g3,g4,g5 ARMS="base nohook" RUN_ARMS=base RUNS=3 ./test_all.sh` prints the markdown table
 in `evals_cache/discovery-score-*.md`. Run it by hand on any cached files with
 `bin/discovery-score --arm base=<file> --arm nohook=<file>`, and `bin/discovery-score --arm x=<file> --ground-truth`
+The `scoutprebuilt` arm (`--force-scout --prebuilt-index`, run id `@forcescout@prebuilt`) is `scout` with the CodeGraph
+index already built when the session starts: a `codegraph init` in `/testbed` after the checkout and history scrub, in the
+task env. It is the warm-index best case. The init runs inside the measured exec, before pi starts, so the wall clock from
+the pi process stats excludes it, but the network stats of this arm include the index build traffic.
+`--prebuilt-index` needs `--suite=discovery`, is eval-only (rejected with Bake), and the judge never runs with it.
 prints the ground truth it extracts. Wall clock is not in the cached files and is reported as n/a.
+
+## Arch suite
+
+The `arch` suite (`--suite=arch`, run id `@arch`, `@only=...` with `--task-names`) measures what CodeGraph's own
+benchmark measures: one architecture question per repo, answered by the main agent directly (no subagents), with
+and without the index. The questions a1..a5 are on the repos of the go fixtures: a1 terraform (g1), a2 gin (g3),
+a3 caddy (g4), a4 prometheus (g5), a5 kubernetes (g6, shallow). The prompt is the question followed by
+`Do NOT edit any file. Answer in plain text, concisely (max 25 lines), naming the key files and functions.`
+A run is valid when the answer is not blank and the working tree is unchanged. There is no golden patch and no grading.
+
+Arms (`test_all.sh`): `archnoindex` (`--without-package=pi-codegraph-ensure`, no hook and no index, run id
+`@nopkg-pi-codegraph-ensure`), `archindexed` (`--prebuilt-index`, `@prebuilt`) and `archforced`
+(`--prebuilt-index --force-codegraph`, `@forcecg@prebuilt`). The index is built in the task env, before pi starts, and
+the wall clock of the pi process stats excludes it.
+
+`SUITES=arch TASKS=a2 ARMS="archnoindex archindexed archforced" RUN_ARMS="archnoindex archindexed archforced" RUNS=1 FIXED_PREFIX=archpilot ./test_all.sh`
+prints the report in `evals_cache/arch-score-*.md`, from `bin/arch-score` (stdlib, no LLM): per arm the mean and min-max of
+parent tool calls, read calls, bash calls, codegraph calls, other calls, tokens, cost, turns, wall clock and answer length,
+with the delta and percent change against the first arm; then the CodeGraph-README style median of tool calls, tokens and
+cost per arm per task. Run it by hand with `bin/arch-score --arm archnoindex=<file> --arm archindexed=<file>`.
 
 ## Code metrics
 

@@ -680,6 +680,13 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg forceScout", err))
 				}
 			}
+			var prebuiltIndex bool
+			if inputArgs["prebuiltIndex"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["prebuiltIndex"]), &prebuiltIndex)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg prebuiltIndex", err))
+				}
+			}
 			var globalSkills *dagger.Directory
 			if inputArgs["globalSkills"] != nil {
 				err = json.Unmarshal([]byte(inputArgs["globalSkills"]), &globalSkills)
@@ -701,7 +708,7 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg withoutPackage", err))
 				}
 			}
-			return (*Daggervals).Evals(&parent, ctx, auth, agentEnv, agentProfile, cacheDir, fixed, suite, tasksRepo, tasksRef, taskNames, tasksToken, tasksDir, runs, hippocampusEnv, noHippocampus, hippocampusRef, memoryFixture, forceDelegation, forceCodegraph, forceScout, globalSkills, withoutSkill, withoutPackage)
+			return (*Daggervals).Evals(&parent, ctx, auth, agentEnv, agentProfile, cacheDir, fixed, suite, tasksRepo, tasksRef, taskNames, tasksToken, tasksDir, runs, hippocampusEnv, noHippocampus, hippocampusRef, memoryFixture, forceDelegation, forceCodegraph, forceScout, prebuiltIndex, globalSkills, withoutSkill, withoutPackage)
 		case "GenerateImage":
 			var parent Daggervals
 			err = json.Unmarshal(parentJSON, &parent)
@@ -937,73 +944,73 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 						dag.Function("CiBaselinePrepare",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("CiBaselinePrepare checks the results of a merged PR's eval and returns them laid out for\nthe repo root: eval-baseline/<tier>/<files> and .eval.track with this tier's entry\nreplaced. It takes no secret: the exact secret values are searched by ci-eval-run and\nci-eval-report, here only the secret shapes. results and status must come from the\napproved eval run of the PR head: status.json is not signed. It refuses when the evaluated\nhead is not the PR head at merge time, the eval was incomplete, a file name, type or size\nis not allowed, or a file looks like it holds a secret (the error names the file and the\nrule only).").
-							WithSourceMap(dag.SourceMap("main.go", 919, 1)).
-							WithArg("results", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files of every ci-eval-run shard, in one directory, as the report read them.", SourceMap: dag.SourceMap("main.go", 922, 2)}).
-							WithArg("status", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "status.json of ci-eval-report: setup hash, tasks commit, profile and evaluated head.", SourceMap: dag.SourceMap("main.go", 924, 2)}).
-							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 925, 2)}).
-							WithArg("prNumber", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 926, 2)}).
-							WithArg("prHeadSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The PR head sha at merge time.", SourceMap: dag.SourceMap("main.go", 928, 2)}).
-							WithArg("mergeSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 929, 2)}).
-							WithArg("date", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The baseline date, YYYY-MM-DD.", SourceMap: dag.SourceMap("main.go", 931, 2)}).
-							WithArg("track", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The current .eval.track. Default: the workspace's, when it exists.", SourceMap: dag.SourceMap("main.go", 934, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 936, 1)).
+							WithArg("results", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files of every ci-eval-run shard, in one directory, as the report read them.", SourceMap: dag.SourceMap("main.go", 939, 2)}).
+							WithArg("status", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "status.json of ci-eval-report: setup hash, tasks commit, profile and evaluated head.", SourceMap: dag.SourceMap("main.go", 941, 2)}).
+							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 942, 2)}).
+							WithArg("prNumber", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 943, 2)}).
+							WithArg("prHeadSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The PR head sha at merge time.", SourceMap: dag.SourceMap("main.go", 945, 2)}).
+							WithArg("mergeSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 946, 2)}).
+							WithArg("date", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The baseline date, YYYY-MM-DD.", SourceMap: dag.SourceMap("main.go", 948, 2)}).
+							WithArg("track", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "The current .eval.track. Default: the workspace's, when it exists.", SourceMap: dag.SourceMap("main.go", 951, 2)})).
 					WithFunction(
 						dag.Function("CiEvalReport",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("CiEvalReport merges the result files of every shard of a tier per run, compares them with\nthe tier's baseline of the PR's base when they are comparable, and returns judge.md and\ncompare.md (the sticky PR comment bodies), summary.md (the job summary) and status.json.\nThe results, the compare-runs answer and the bodies are scanned for secrets (shapes and the\nvalues of auth and agentEnv): on a hit the bodies are withheld and infra_ok is false. With\ndryRun the comparison calls no model and auth is not needed.").
-							WithSourceMap(dag.SourceMap("main.go", 775, 1)).
-							WithArg("auth", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 778, 2)}).
-							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The agent env file of the shards: part of the setup hashes.", SourceMap: dag.SourceMap("main.go", 780, 2)}).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 781, 2)}).
-							WithArg("results", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files of every ci-eval-run shard, in one directory.", SourceMap: dag.SourceMap("main.go", 783, 2)}).
-							WithArg("baseSource", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "Checkout of the PR's base: its setup hash, .eval.track and eval-baseline/<tier>/.", SourceMap: dag.SourceMap("main.go", 785, 2)}).
-							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 786, 2)}).
-							WithArg("prNumber", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 787, 2)}).
-							WithArg("evaluatedSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The PR head sha the shards evaluated; the workspace must be that checkout.", SourceMap: dag.SourceMap("main.go", 789, 2)}).
-							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "Full commit sha of the tasks repo the shards ran with.", SourceMap: dag.SourceMap("main.go", 791, 2)}).
-							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Git repo of the tasks suite. Default: https://github.com/Jacarte/pepi-eval-tasks.git", SourceMap: dag.SourceMap("main.go", 794, 2)}).
-							WithArg("runUrl", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "URL of the workflow run, linked from the truncation notes.", SourceMap: dag.SourceMap("main.go", 797, 2)}).
-							WithArg("dryRun", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 799, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 792, 1)).
+							WithArg("auth", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 795, 2)}).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "The agent env file of the shards: part of the setup hashes.", SourceMap: dag.SourceMap("main.go", 797, 2)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 798, 2)}).
+							WithArg("results", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files of every ci-eval-run shard, in one directory.", SourceMap: dag.SourceMap("main.go", 800, 2)}).
+							WithArg("baseSource", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "Checkout of the PR's base: its setup hash, .eval.track and eval-baseline/<tier>/.", SourceMap: dag.SourceMap("main.go", 802, 2)}).
+							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 803, 2)}).
+							WithArg("prNumber", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 804, 2)}).
+							WithArg("evaluatedSha", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The PR head sha the shards evaluated; the workspace must be that checkout.", SourceMap: dag.SourceMap("main.go", 806, 2)}).
+							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "Full commit sha of the tasks repo the shards ran with.", SourceMap: dag.SourceMap("main.go", 808, 2)}).
+							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Git repo of the tasks suite. Default: https://github.com/Jacarte/pepi-eval-tasks.git", SourceMap: dag.SourceMap("main.go", 811, 2)}).
+							WithArg("runUrl", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "URL of the workflow run, linked from the truncation notes.", SourceMap: dag.SourceMap("main.go", 814, 2)}).
+							WithArg("dryRun", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 816, 2)})).
 					WithFunction(
 						dag.Function("CiEvalRun",
 							dag.TypeDef().WithObject("Directory")).
 							WithDescription("CiEvalRun runs one shard of a CI eval tier (fast: rust, go, tasks-memory; full: the same\nplus tasks-long) from an empty cache, with memory on, as often as the tier says (fast 1,\nfull 3). It returns the shard's result files, named <ci-tier-shard>[-<run>]<suffixes>\nplus a .eval.md judge report each, for ci-eval-report. It fails instead when a file holds\na secret shape or a value of auth or of a secret-named variable of agentEnv or\nhippocampusEnv (the error names the file and the rule only).").
-							WithSourceMap(dag.SourceMap("main.go", 712, 1)).
-							WithArg("auth", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 714, 2)}).
-							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 715, 2)}).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 716, 2)}).
-							WithArg("hippocampusEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Env file of the Hippocampus memory server: every CI shard runs with memory on.", SourceMap: dag.SourceMap("main.go", 718, 2)}).
-							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "fast or full.", SourceMap: dag.SourceMap("main.go", 720, 2)}).
-							WithArg("shard", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "rust, go, tasks-memory or (full only) tasks-long.", SourceMap: dag.SourceMap("main.go", 722, 2)}).
-							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Full commit sha of the tasks repo, required by the tasks-* shards; rust and go ignore it.", SourceMap: dag.SourceMap("main.go", 725, 2)}).
-							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Git repo of the tasks suite. Default: https://github.com/Jacarte/pepi-eval-tasks.git", SourceMap: dag.SourceMap("main.go", 728, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 729, 1)).
+							WithArg("auth", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 731, 2)}).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 732, 2)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 733, 2)}).
+							WithArg("hippocampusEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Env file of the Hippocampus memory server: every CI shard runs with memory on.", SourceMap: dag.SourceMap("main.go", 735, 2)}).
+							WithArg("tier", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "fast or full.", SourceMap: dag.SourceMap("main.go", 737, 2)}).
+							WithArg("shard", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "rust, go, tasks-memory or (full only) tasks-long.", SourceMap: dag.SourceMap("main.go", 739, 2)}).
+							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Full commit sha of the tasks repo, required by the tasks-* shards; rust and go ignore it.", SourceMap: dag.SourceMap("main.go", 742, 2)}).
+							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Git repo of the tasks suite. Default: https://github.com/Jacarte/pepi-eval-tasks.git", SourceMap: dag.SourceMap("main.go", 745, 2)})).
 					WithFunction(
 						dag.Function("CiSetupHash",
 							dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).
 							WithDescription("CiSetupHash is the setup id that Evals uses as run id without --fixed, of source (default:\nthe workspace) with the same files left out. .github, eval-baseline and .eval.track are not\npart of it; the content of agentEnv is.").
-							WithSourceMap(dag.SourceMap("main.go", 892, 1)).
-							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 894, 2)}).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 895, 2)}).
-							WithArg("source", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 897, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 909, 1)).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 911, 2)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 912, 2)}).
+							WithArg("source", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 914, 2)})).
 					WithFunction(
 						dag.Function("CompareEvals",
 							dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind))).
-							WithSourceMap(dag.SourceMap("main.go", 526, 1)).
-							WithArg("auth", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 526, 56)}).
-							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 526, 77)}).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 526, 100)}).
-							WithArg("before", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 526, 121)}).
-							WithArg("after", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 526, 142)})).
+							WithSourceMap(dag.SourceMap("main.go", 543, 1)).
+							WithArg("auth", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 543, 56)}).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 543, 77)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 543, 100)}).
+							WithArg("before", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 543, 121)}).
+							WithArg("after", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 543, 142)})).
 					WithFunction(
 						dag.Function("CompareRuns",
 							dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind))).
 							WithDescription("CompareRuns compares two or more eval cache files, as CompareEvals does for two. labels\nnames the arm of each file, comma-separated, one per file; files with the same label are\nrepetitions of one arm, and the first label is the baseline. Empty labels name the files\nrun1, run2, ... The aggregation is done in Go (see judge.PrepareCompareRuns). With dryRun\nthe model is not called: the result is the aggregate and the full prompt, and auth,\nagentEnv and agentProfile are not needed.").
-							WithSourceMap(dag.SourceMap("main.go", 634, 1)).
-							WithArg("auth", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 637, 2)}).
-							WithArg("agentEnv", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 639, 2)}).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 641, 2)}).
-							WithArg("files", dag.TypeDef().WithListOf(dag.TypeDef().WithObject("File")), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 642, 2)}).
-							WithArg("labels", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 644, 2)}).
-							WithArg("dryRun", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 646, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 651, 1)).
+							WithArg("auth", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 654, 2)}).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 656, 2)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 658, 2)}).
+							WithArg("files", dag.TypeDef().WithListOf(dag.TypeDef().WithObject("File")), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 659, 2)}).
+							WithArg("labels", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 661, 2)}).
+							WithArg("dryRun", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 663, 2)})).
 					WithFunction(
 						dag.Function("Evals",
 							dag.TypeDef().WithObject("EvalResult")).
@@ -1013,10 +1020,10 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 138, 2)}).
 							WithArg("cacheDir", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 139, 2)}).
 							WithArg("fixed", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 141, 2)}).
-							WithArg("suite", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Task suite to run: rust (default), go, discovery, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery.", SourceMap: dag.SourceMap("main.go", 144, 2)}).
+							WithArg("suite", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Task suite to run: rust (default), go, discovery, arch, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery. arch asks one architecture question per repo (a1..a5), answered in plain text: the run id gets @arch.", SourceMap: dag.SourceMap("main.go", 144, 2)}).
 							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Git repo of the tasks suite (suite=tasks). Default: https://github.com/Jacarte/pepi-eval-tasks.git", SourceMap: dag.SourceMap("main.go", 147, 2)}).
 							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Branch or commit sha of the tasks repo; required with suite=tasks unless tasksDir is set. The resolved sha is part of the run id.", SourceMap: dag.SourceMap("main.go", 150, 2)}).
-							WithArg("taskNames", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5). Empty means every supported task.", SourceMap: dag.SourceMap("main.go", 153, 2)}).
+							WithArg("taskNames", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5, or suite=arch with names a1..a5). Empty means every supported task.", SourceMap: dag.SourceMap("main.go", 153, 2)}).
 							WithArg("tasksToken", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Token to fetch a private tasks repo (suite=tasks). Unset means an anonymous clone. Only the git fetch uses it.", SourceMap: dag.SourceMap("main.go", 156, 2)}).
 							WithArg("tasksDir", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A local checkout of the tasks repo to run instead of cloning (suite=tasks, exclusive with tasksRepo and tasksRef). The run id gets @tasks@dir-<digest> instead of the sha.", SourceMap: dag.SourceMap("main.go", 159, 2)}).
 							WithArg("runs", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "How many times to run the whole eval, one after the other (1 to 20). Run i is cached as <id>-<i><suffixes>, so the runs plug into compare-runs.", SourceMap: dag.SourceMap("main.go", 163, 2), DefaultValue: dagger.JSON("1")}).
@@ -1027,26 +1034,27 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 							WithArg("forceDelegation", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Append the mandatory delegation section to the agent's AGENTS.md (implementation by a worker, review by a reviewer). The run id gets @forced.", SourceMap: dag.SourceMap("main.go", 179, 2)}).
 							WithArg("forceCodegraph", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Append the mandatory CodeGraph discovery section to the agent's AGENTS.md (the agent must explore with codegraph before grep or read). The run id gets @forcecg. Combined with --without-package it runs without an index.", SourceMap: dag.SourceMap("main.go", 182, 2)}).
 							WithArg("forceScout", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.", SourceMap: dag.SourceMap("main.go", 185, 2)}).
-							WithArg("globalSkills", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.", SourceMap: dag.SourceMap("main.go", 188, 2)}).
-							WithArg("withoutSkill", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.", SourceMap: dag.SourceMap("main.go", 191, 2)}).
-							WithArg("withoutPackage", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Remove this local package from the agent's settings.json packages (the ablation arm), e.g. pi-codegraph-ensure. The run id gets @nopkg-<name>.", SourceMap: dag.SourceMap("main.go", 194, 2)})).
+							WithArg("prebuiltIndex", dag.TypeDef().WithKind(dagger.TypeDefKindBooleanKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Build the CodeGraph index of the discovery or arch checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery and arch suites only. The run id gets @prebuilt.", SourceMap: dag.SourceMap("main.go", 188, 2)}).
+							WithArg("globalSkills", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.", SourceMap: dag.SourceMap("main.go", 191, 2)}).
+							WithArg("withoutSkill", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Leave this skill of globalSkills out of the agent's image (the ablation arm; needs globalSkills). The run id gets @noskill-<name>.", SourceMap: dag.SourceMap("main.go", 194, 2)}).
+							WithArg("withoutPackage", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Remove this local package from the agent's settings.json packages (the ablation arm), e.g. pi-codegraph-ensure. The run id gets @nopkg-<name>.", SourceMap: dag.SourceMap("main.go", 197, 2)})).
 					WithFunction(
 						dag.Function("GenerateImage",
 							dag.TypeDef().WithObject("Container")).
 							WithDescription("GenerateImage returns a container with pi and the selected profile baked in.\nIt never receives auth.json: mount it at run time. Export it with\n`export --path image.tar` or push it with `publish --address ...`.").
-							WithSourceMap(dag.SourceMap("main.go", 681, 1)).
-							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 681, 57)})).
+							WithSourceMap(dag.SourceMap("main.go", 698, 1)).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 698, 57)})).
 					WithFunction(
 						dag.Function("GradeTask",
 							dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind))).
 							WithDescription("GradeTask grades a workspace with the hidden milestones of one task, without an agent\nor an LLM, using the grader of the tasks suite. testbed plays the role of the agent's\n/testbed. It returns one line per milestone (\"m1-x PASS\", \"m1-x FAIL: detail\" or\n\"<id> SKIP: graded only in evals\" for skill milestones), a score\nline and the tasks commit.").
-							WithSourceMap(dag.SourceMap("main.go", 427, 1)).
-							WithArg("taskName", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 429, 2)}).
-							WithArg("testbed", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files the agent leaves in /testbed. Not called workspace: dagger reserves that flag.", SourceMap: dag.SourceMap("main.go", 431, 2)}).
-							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 433, 2)}).
-							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Branch or commit sha of the tasks repo. Required unless tasksDir is set.", SourceMap: dag.SourceMap("main.go", 436, 2)}).
-							WithArg("tasksToken", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Token for a private tasks repo; unset means an anonymous clone.", SourceMap: dag.SourceMap("main.go", 439, 2)}).
-							WithArg("tasksDir", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A local checkout of the tasks repo to use instead of cloning, for developing tasks before they are pushed.", SourceMap: dag.SourceMap("main.go", 442, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 444, 1)).
+							WithArg("taskName", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 446, 2)}).
+							WithArg("testbed", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The files the agent leaves in /testbed. Not called workspace: dagger reserves that flag.", SourceMap: dag.SourceMap("main.go", 448, 2)}).
+							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 450, 2)}).
+							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Branch or commit sha of the tasks repo. Required unless tasksDir is set.", SourceMap: dag.SourceMap("main.go", 453, 2)}).
+							WithArg("tasksToken", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Token for a private tasks repo; unset means an anonymous clone.", SourceMap: dag.SourceMap("main.go", 456, 2)}).
+							WithArg("tasksDir", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A local checkout of the tasks repo to use instead of cloning, for developing tasks before they are pushed.", SourceMap: dag.SourceMap("main.go", 459, 2)})).
 					WithFunction(
 						dag.Function("Hello",
 							dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).
@@ -1068,24 +1076,24 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 						dag.Function("RecomputeMetrics",
 							dag.TypeDef().WithObject("File")).
 							WithDescription("RecomputeMetrics rebuilds each cached run's workspace from its FinalDiff applied to the seed\ntasks/<name>/seed of tasksRepo, computes the verbosity metrics, and returns the cache file\nwith them set (see package recompute). No agent runs. A run whose seed is missing or whose\ndiff does not apply keeps no metrics (n/a). The mutation score is not recomputed here.").
-							WithSourceMap(dag.SourceMap("main.go", 560, 1)).
-							WithArg("cache", dag.TypeDef().WithListOf(dag.TypeDef().WithObject("File")), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 562, 2)}).
-							WithArg("tasksRepo", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 563, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 577, 1)).
+							WithArg("cache", dag.TypeDef().WithListOf(dag.TypeDef().WithObject("File")), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 579, 2)}).
+							WithArg("tasksRepo", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 580, 2)})).
 					WithFunction(
 						dag.Function("TaskAgentFiles",
 							dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind))).
 							WithDescription("TaskAgentFiles lists the files a task puts in the agent's /testbed (the seed), to check\nthat hidden/, task.yaml and milestones.yaml never reach the agent.").
-							WithSourceMap(dag.SourceMap("main.go", 475, 1)).
-							WithArg("taskName", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 477, 2)}).
-							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 479, 2)}).
-							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Branch or commit sha of the tasks repo. Required unless tasksDir is set.", SourceMap: dag.SourceMap("main.go", 482, 2)}).
-							WithArg("tasksToken", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Token for a private tasks repo; unset means an anonymous clone.", SourceMap: dag.SourceMap("main.go", 485, 2)}).
-							WithArg("tasksDir", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A local checkout of the tasks repo to use instead of cloning.", SourceMap: dag.SourceMap("main.go", 488, 2)})).
+							WithSourceMap(dag.SourceMap("main.go", 492, 1)).
+							WithArg("taskName", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 494, 2)}).
+							WithArg("tasksRepo", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 496, 2)}).
+							WithArg("tasksRef", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Branch or commit sha of the tasks repo. Required unless tasksDir is set.", SourceMap: dag.SourceMap("main.go", 499, 2)}).
+							WithArg("tasksToken", dag.TypeDef().WithObject("Secret").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Token for a private tasks repo; unset means an anonymous clone.", SourceMap: dag.SourceMap("main.go", 502, 2)}).
+							WithArg("tasksDir", dag.TypeDef().WithObject("Directory").WithOptional(true), dagger.FunctionWithArgOpts{Description: "A local checkout of the tasks repo to use instead of cloning.", SourceMap: dag.SourceMap("main.go", 505, 2)})).
 					WithFunction(
 						dag.Function("TestCacheWrite",
 							dag.TypeDef().WithObject("Directory")).
-							WithSourceMap(dag.SourceMap("main.go", 502, 1)).
-							WithArg("cacheDir", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 502, 58)})).
+							WithSourceMap(dag.SourceMap("main.go", 519, 1)).
+							WithArg("cacheDir", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 519, 58)})).
 					WithField("Source", dag.TypeDef().WithObject("Directory"), dagger.TypeDefWithFieldOpts{SourceMap: dag.SourceMap("main.go", 27, 2)}).
 					WithField("Auth", dag.TypeDef().WithObject("Secret"), dagger.TypeDefWithFieldOpts{SourceMap: dag.SourceMap("main.go", 28, 2)}).
 					WithConstructor(
