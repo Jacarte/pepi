@@ -139,7 +139,7 @@ func (m *Daggervals) Evals(
 	cacheDir *dagger.Directory,
 	// +optional
 	fixed string,
-	// Task suite to run: rust (default), go, discovery, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery.
+	// Task suite to run: rust (default), go, discovery, arch, all or tasks. tasks cannot be combined with the others. discovery asks the go tasks for the files and functions to change, no fix: the run id gets @discovery. arch asks one architecture question per repo (a1..a5), answered in plain text: the run id gets @arch.
 	// +optional
 	suite string,
 	// Git repo of the tasks suite (suite=tasks). Default: https://github.com/Jacarte/pepi-eval-tasks.git
@@ -148,7 +148,7 @@ func (m *Daggervals) Evals(
 	// Branch or commit sha of the tasks repo; required with suite=tasks unless tasksDir is set. The resolved sha is part of the run id.
 	// +optional
 	tasksRef string,
-	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5). Empty means every supported task.
+	// Comma-separated names of the tasks to run (suite=tasks, or suite=go or suite=discovery with names g1..g5, or suite=arch with names a1..a5). Empty means every supported task.
 	// +optional
 	taskNames string,
 	// Token to fetch a private tasks repo (suite=tasks). Unset means an anonymous clone. Only the git fetch uses it.
@@ -183,7 +183,7 @@ func (m *Daggervals) Evals(
 	// Append the mandatory scout discovery section to the agent's AGENTS.md (the parent must delegate discovery to the scout subagent, which starts with codegraph). The run id gets @forcescout.
 	// +optional
 	forceScout bool,
-	// Build the CodeGraph index of the discovery checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery suite only. The run id gets @prebuilt.
+	// Build the CodeGraph index of the discovery or arch checkout before the agent starts, so the run measures a warm index: the build is in the task env, before pi starts. Discovery and arch suites only. The run id gets @prebuilt.
 	// +optional
 	prebuiltIndex bool,
 	// Skills staged at ~/.agents/skills in the agent's container: one folder per skill, each with a SKILL.md. The run id gets @skills.
@@ -202,8 +202,8 @@ func (m *Daggervals) Evals(
 	if err := task.ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames, tasksDir != nil); err != nil {
 		return nil, err
 	}
-	if prebuiltIndex && suite != "discovery" {
-		return nil, fmt.Errorf("--prebuilt-index needs suite=discovery, got %q", suite)
+	if prebuiltIndex && suite != "discovery" && suite != "arch" {
+		return nil, fmt.Errorf("--prebuilt-index needs suite=discovery or suite=arch, got %q", suite)
 	}
 	memoryConfig, err := m.memoryConfig(ctx, hippocampusEnv, noHippocampus, hippocampusRef, memoryFixture)
 	if err != nil {
@@ -216,7 +216,7 @@ func (m *Daggervals) Evals(
 		if tasks, err = evalSuiteTasks(suite); err != nil {
 			return nil, err
 		}
-		if suite == "go" || suite == "discovery" {
+		if suite == "go" || suite == "discovery" || suite == "arch" {
 			if goNames, err = task.ParseTaskNames(taskNames); err != nil {
 				return nil, err
 			}
@@ -269,7 +269,7 @@ func (m *Daggervals) Evals(
 		idSuffix = repoSuite.RunIDSuffix
 	} else if suite != "" && suite != "rust" {
 		idSuffix = "@" + suite
-		if suite == "go" || suite == "discovery" {
+		if suite == "go" || suite == "discovery" || suite == "arch" {
 			idSuffix += task.GoRunIDSuffix(goNames)
 		}
 	}
@@ -346,10 +346,12 @@ func evalSuiteTasks(suite string) ([]task.FixTask, error) {
 		return task.GoTasks, nil
 	case "discovery":
 		return task.DiscoveryTasks, nil
+	case "arch":
+		return task.ArchTasks, nil
 	case "all":
 		return append(append([]task.FixTask{}, task.RustTasks...), task.GoTasks...), nil
 	default:
-		return nil, fmt.Errorf("unknown suite %q: want rust, go, discovery, all or tasks", suite)
+		return nil, fmt.Errorf("unknown suite %q: want rust, go, discovery, arch, all or tasks", suite)
 	}
 }
 

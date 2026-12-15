@@ -109,17 +109,26 @@ func discoverySectionName(line string) (string, bool) {
 	return m[1], true
 }
 
+// editedFilesError is the error of a run that changed the repo, naming up to discoveryErrorFileCap
+// changed files. agent is the suite name of the run (discovery, arch).
+func editedFilesError(agent string, changed []string) error {
+	if len(changed) == 0 {
+		return nil
+	}
+	shown := changed
+	more := ""
+	if len(shown) > discoveryErrorFileCap {
+		more = fmt.Sprintf(" and %d more", len(shown)-discoveryErrorFileCap)
+		shown = shown[:discoveryErrorFileCap]
+	}
+	return fmt.Errorf("edited files: the %s agent changed the repository: %s%s", agent, strings.Join(shown, ", "), more)
+}
+
 // ValidateDiscoveryAnswer is the pure part of DiscoveryOracle: the answer must contain a FILES:
 // section and no file may have changed. The error names up to discoveryErrorFileCap changed files.
 func ValidateDiscoveryAnswer(answer string, changed []string) (bool, error) {
-	if len(changed) > 0 {
-		shown := changed
-		more := ""
-		if len(shown) > discoveryErrorFileCap {
-			more = fmt.Sprintf(" and %d more", len(shown)-discoveryErrorFileCap)
-			shown = shown[:discoveryErrorFileCap]
-		}
-		return false, fmt.Errorf("edited files: the discovery agent changed the repository: %s%s", strings.Join(shown, ", "), more)
+	if err := editedFilesError("discovery", changed); err != nil {
+		return false, err
 	}
 	for _, line := range strings.Split(answer, "\n") {
 		if name, ok := discoverySectionName(line); ok && name == "FILES" {

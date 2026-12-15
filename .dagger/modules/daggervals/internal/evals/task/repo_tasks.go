@@ -405,8 +405,8 @@ func ValidateTasksSuiteArgs(suite, tasksRepo, tasksRef, taskNames string, hasTas
 		if tasksRepo != "" || tasksRef != "" || hasTasksDir {
 			return errors.New("tasksRepo, tasksRef and tasksDir are only valid with suite=tasks")
 		}
-		if taskNames != "" && suite != "go" && suite != "discovery" {
-			return errors.New("taskNames is only valid with suite=tasks, suite=go or suite=discovery")
+		if taskNames != "" && suite != "go" && suite != "discovery" && suite != "arch" {
+			return errors.New("taskNames is only valid with suite=tasks, suite=go, suite=discovery or suite=arch")
 		}
 		return nil
 	}
