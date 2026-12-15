@@ -350,24 +350,31 @@ established context and keep each handoff bounded.
 
 ## Discovery: CodeGraph first
 
-If the repo has a CodeGraph index (`.codegraph/` at the git root or cwd),
-every code discovery step, by any agent, uses `codegraph_*` tools first.
+If the repo has a CodeGraph index (`.codegraph/` at the git root or cwd), use it
+instead of grep, find or read to understand or locate code. CodeGraph is the
+pre-built search index: a grep/read loop repeats work it already did and costs
+dozens of calls where one `codegraph_explore` answers. This applies to every
+agent, including single-agent and non-interactive (`pi -p`) sessions.
 
 1. Check once per task: `.codegraph/` exists or `codegraph_status` reports an
-   index. No index: use normal discovery.
-2. Broad, flow, or architecture questions: `codegraph_explore`. Symbol lookup:
-   `codegraph_search`, then `codegraph_node`. Callers and impact:
-   `codegraph_callers`, `codegraph_impact`. Structure: `codegraph_files`.
-3. Fall back to `grep`/`find`/`read` only when CodeGraph returns nothing useful,
-   for literal text (strings, config, constants, non-code files), or to read
-   exact lines before editing. State the fallback and why in the handoff.
-4. If the index looks stale (missing recent files or symbols), say so and fall
-   back for that question.
-
-This applies equally to parent triage, direct work, and delegated discovery.
-For delegated discovery, use `scout` when needed. Every `scout` and worker
-brief must state whether the index exists (or is not yet checked) and include
-this rule; the discovery owner checks once if its status is unknown.
+   index. No index: use normal discovery, and never run `codegraph init` yourself.
+2. `codegraph_explore` is the default and it is Read-equivalent: pass a
+   natural-language question or the names of symbols and files. One call
+   returns their verbatim line-numbered source, the call paths between them and
+   a blast-radius summary. Use it for "how does X work", architecture and flow
+   questions, "where is X", surveying an area, and before reading or editing
+   code you can name. Treat the returned source as already read.
+3. Use the narrower tools when explore is too broad: `codegraph_search` (name
+   lookup), `codegraph_node` (one symbol with callers and callees),
+   `codegraph_callers` and `codegraph_impact` (blast radius before changing a
+   signature), `codegraph_files` (structure).
+4. Trust the results; do not re-verify them with grep. Fall back to
+   `grep`/`find`/`read` only for literal text (strings, config, constants,
+   docs), for what CodeGraph does not index, for files a staleness banner lists
+   as edited, or to read exact lines right before editing. State the fallback
+   and why in the handoff.
+5. Answer lookups yourself with CodeGraph first. Delegate to `scout` only for
+   broad discovery across several areas; a `scout` follows the same rules.
 
 ## Delegate ownership, not duplicate work
 
