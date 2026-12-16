@@ -1,5 +1,5 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { buildCase, discover, isAncestor, validateCase } from './dataset.mjs';
+import { buildCase, discover, isAncestor, validateCase, verifyManifest } from './dataset.mjs';
 import { compare } from './score.mjs';
 
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -40,6 +40,11 @@ function add(repo, manifest, input) {
   }
 }
 
+// Pins the manifest content for every report. Replay trusts priorFixes, so verify them before use.
+function verify(repo, manifest) {
+  return verifyManifest(repo, read(manifest));
+}
+
 function tune(report) {
   const misses = report.metrics?.dev?.misses;
   if (report.split !== 'dev' || !Array.isArray(misses)) throw new Error('Tuning requires a dev report');
@@ -55,7 +60,8 @@ function main([command, ...args]) {
   if (command === 'add' && args.length === 3) return add(a, b, c);
   if (command === 'compare' && args.length === 2) return compare(read(a), read(b));
   if (command === 'tune' && args.length === 1) return tune(read(a));
-  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | compare BEFORE AFTER | tune REPORT');
+  if (command === 'verify' && args.length === 2) return verify(a, b);
+  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | verify REPO MANIFEST | compare BEFORE AFTER | tune REPORT');
 }
 
 try {

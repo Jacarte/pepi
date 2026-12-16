@@ -66,3 +66,70 @@ echo '{"findings":[]}'
   assert.equal(report.profile, 'demo:demo/reviewer:medium');
   assert.equal(report.metrics.dev.recall, 0);
 });
+
+test('a reviewer lane with an unanchored finding is recorded as failed and the run continues', async () => {
+  const report = await run([bug], { ...options, invoke(prompt) {
+    if (prompt.includes('Review lane: tests.')) return JSON.stringify({ findings: [{ ...finding, line: 9 }] });
+    if (prompt.startsWith('Match')) return JSON.stringify({ matches: [{ expectedId: 'f1', findingIndex: 0 }] });
+    return JSON.stringify({ findings: [finding] });
+  } });
+  assert.deepEqual(report.runs[0].failedLanes, ['tests']);
+  assert.equal(report.failedLanes, 1);
+  assert.equal(report.metrics.dev.caught, 1);
+});
+
+test('judge matches are gated on the labelled file and a ten-line window', async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `+line ${i + 1}`).join('\n');
+  const diff = `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,12 @@\n${lines}\n` +
+    'diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+other\n';
+  const near = { ...finding, line: 11, severity: 'P0' };
+  const far = { ...finding, line: 12 };
+  const elsewhere = { ...finding, file: 'y', line: 1 };
+  const wide = { ...bug, diff, expected: [{ id: 'f1', file: 'x', line: 1, description: 'hidden expected bug' }] };
+  const report = await run([wide], { ...options, invoke(prompt) {
+    if (prompt.startsWith('Match')) return JSON.stringify({ matches: [{ expectedId: 'f1', findingIndex: 0 },
+      { expectedId: 'f1', findingIndex: 1 }, { expectedId: 'f1', findingIndex: 2 }] });
+    if (prompt.includes('Review lane: synthesis.')) return JSON.stringify({ findings: [near, far, elsewhere] });
+    return JSON.stringify({ findings: [] });
+  } });
+  const [trial] = report.runs;
+  assert.equal(trial.rejectedMatches, 2);
+  assert.deepEqual(trial.matches, [{ expectedId: 'f1', findingIndex: 0 }]);
+});
+
+test('lessonsHash pins the frozen lesson set, including the empty baseline', async () => {
+  const none = await run([bug], { ...options, lessons: [], invoke: () => JSON.stringify({ findings: [] }) });
+  const some = await run([bug], { ...options, invoke: () => JSON.stringify({ findings: [] }) });
+  assert.notEqual(none.lessonsHash, some.lessonsHash);
+  assert.match(none.lessonsHash, /^[0-9a-f]{64}$/);
+});
+
+test('dev replay pins the full-manifest hash supplied by the caller and rejects malformed ones', async () => {
+  const pinned = 'f'.repeat(64);
+  const report = await run([bug], { ...options, datasetHash: pinned, invoke: () => JSON.stringify({ findings: [] }) });
+  assert.equal(report.datasetHash, pinned);
+  await assert.rejects(run([bug], { ...options, datasetHash: 'short', invoke: () => '' }), /Invalid dataset hash/);
+});
+
+test('Pi spawn arguments are exact and the prompt contains only the selected split', t => {
+  const dir = mkdtempSync(tmpdir() + '/replay-args-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(dir + '/.pi/agent', { recursive: true });
+  writeFileSync(dir + '/.pi/agent/settings.json', JSON.stringify({
+    defaultProvider: 'demo', defaultThinkingLevel: 'low', defaultModel: 'm',
+  }));
+  writeFileSync(dir + '/cases.json', JSON.stringify([bug, later]));
+  writeFileSync(dir + '/pi', `#!/bin/sh
+printf '%s\\n' "$@" > args.txt
+cat > prompt.txt
+echo '{"findings":[]}'
+`, { mode: 0o700 });
+  const result = spawnSync(process.execPath, [import.meta.dirname + '/replay.mjs', 'cases.json', 'demo', '2', 'dev'],
+    { cwd: dir, env: { HOME: dir, PATH: dir + ':' + process.env.PATH, REVIEW_EVAL_DATASET_HASH: 'a'.repeat(64) }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(dir + '/args.txt', 'utf8').trim().split('\n'),
+    ['--print', '--no-tools', '--no-session', '--no-mcp', '--no-extensions', '--no-skills',
+      '--no-prompt-templates', '--no-context-files', '--no-approve', '--provider', 'demo', '--model', 'm', '--thinking', 'low']);
+  assert.equal(readFileSync(dir + '/prompt.txt', 'utf8').includes(later.head), false);
+  assert.equal(JSON.parse(readFileSync(dir + '/report.json', 'utf8')).datasetHash, 'a'.repeat(64));
+});

@@ -81,7 +81,7 @@ export function score(cases, runs) {
 }
 
 export function compare(before, after) {
-  for (const key of ['datasetHash', 'profile', 'trials', 'split']) {
+  for (const key of ['datasetHash', 'lessonsHash', 'profile', 'trials', 'split']) {
     assert(before[key] === after[key] && (key === 'trials' ? positive(before[key]) : text(before[key])),
       'incompatible ' + key);
   }

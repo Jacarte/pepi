@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
-import { changedLines, validateCase } from './dataset.mjs';
+import { changedLines, datasetHash, validateCase } from './dataset.mjs';
 import { score } from './score.mjs';
 
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
+// Judge matches must also land on the labelled file and within this many lines of the expected line.
+const MATCH_LINE_WINDOW = 10;
+const LANES = ['correctness', 'tests', 'maintainability', 'code-only'];
 const lanes = {
   correctness: 'Check behavior, invariants and error paths.',
   tests: 'Look for concrete regressions missed by the tests.',
@@ -23,6 +26,9 @@ async function ask(invoke, instruction, data) {
   }
 }
 
+// Schema violations in one reviewer lane are recorded, not fatal. Other errors (for example, non-JSON output) still abort.
+class InvalidReview extends Error {}
+
 async function review(invoke, lane, data, lines) {
   const result = await ask(invoke, [
     `Review lane: ${lane}. ${lanes[lane]}`,
@@ -30,22 +36,37 @@ async function review(invoke, lane, data, lines) {
     'Use {"findings":[{"file":"relative/path","line":1,"severity":"P1","explanation":"cause and consequence"}]}.',
     'P0 is critical, P1 important, P2 minor. Use an empty array when there are no issues.',
   ].join('\n'), data);
-  if (!Array.isArray(result?.findings)) throw new Error('Missing findings');
+  if (!Array.isArray(result?.findings)) throw new InvalidReview('Missing findings');
   return result.findings.map(f => {
     if (!lines.get(f?.file)?.has(f.line) || !['P0', 'P1', 'P2'].includes(f.severity) ||
-        typeof f.explanation !== 'string' || !f.explanation.trim()) throw new Error('Invalid or unanchored finding');
+        typeof f.explanation !== 'string' || !f.explanation.trim()) throw new InvalidReview('Invalid or unanchored finding');
     return { file: f.file, line: f.line, severity: f.severity, explanation: f.explanation };
   });
 }
 
+// Deterministic gate: the judge may only credit a finding on the labelled file near the labelled line.
+function gateMatch(match, expected, findings) {
+  const item = expected.find(e => e.id === match?.expectedId);
+  const finding = Number.isInteger(match?.findingIndex) ? findings[match.findingIndex] : undefined;
+  return Boolean(item && finding && finding.file === item.file &&
+    Math.abs(finding.line - item.line) <= MATCH_LINE_WINDOW);
+}
+
 async function trialRun(invoke, c, trial, lessons, lines) {
   const candidates = [];
-  for (const lane of ['correctness', 'tests', 'maintainability', 'code-only']) {
+  const failedLanes = [];
+  for (const lane of LANES) {
     const input = lane === 'code-only' ? { diff: c.diff } : { diff: c.diff, lessons };
-    candidates.push(...await review(invoke, lane, input, lines));
+    try {
+      candidates.push(...await review(invoke, lane, input, lines));
+    } catch (error) {
+      if (!(error instanceof InvalidReview)) throw error;
+      failedLanes.push(lane);
+    }
   }
   const findings = await review(invoke, 'synthesis', { diff: c.diff, lessons, candidates }, lines);
   let matches = [];
+  let rejectedMatches = 0;
   if (findings.length && c.expected.length) {
     const result = await ask(invoke, [
       'Match each expected bug to at most one finding describing the same underlying defect and consequence.',
@@ -53,14 +74,17 @@ async function trialRun(invoke, c, trial, lessons, lines) {
       'Use {"matches":[{"expectedId":"id","findingIndex":0}]} with zero-based indices.',
     ].join('\n'), { expected: c.expected, findings });
     if (!Array.isArray(result?.matches)) throw new Error('Missing judge matches');
-    matches = result.matches.map(m => ({ expectedId: m?.expectedId, findingIndex: m?.findingIndex }));
+    const proposed = result.matches.map(m => ({ expectedId: m?.expectedId, findingIndex: m?.findingIndex }));
+    matches = proposed.filter(m => gateMatch(m, c.expected, findings));
+    rejectedMatches = proposed.length - matches.length;
   }
-  return { caseId: c.id, trial, findings, matches, dismissed: [] };
+  return { caseId: c.id, trial, findings, matches, dismissed: [], failedLanes, rejectedMatches };
 }
 
-export async function run(cases, { profile, trials, split, lessons = [], invoke }) {
+export async function run(cases, { profile, trials, split, lessons = [], datasetHash: datasetHashOverride, invoke }) {
   if (!Number.isSafeInteger(trials) || trials < 1 || !['dev', 'holdout'].includes(split) ||
       typeof profile !== 'string' || !profile.trim()) throw new Error('Invalid run settings');
+  if (datasetHashOverride !== undefined && !/^[0-9a-f]{64}$/.test(datasetHashOverride)) throw new Error('Invalid dataset hash');
   cases.forEach(validateCase);
   if (new Set(cases.map(c => c.head)).size !== cases.length) throw new Error('Duplicate case head');
   const byId = new Map(cases.map(c => [c.id, c]));
@@ -81,6 +105,10 @@ export async function run(cases, { profile, trials, split, lessons = [], invoke 
     }
   }
   const metrics = score(selected, runs);
-  return { datasetHash: hash(cases), lessonsHash: hash(lessons), profile, trials, split, metrics,
-    ...(split === 'dev' ? { runs } : {}) };
+  const failedLanes = runs.reduce((total, r) => total + r.failedLanes.length, 0);
+  const rejectedMatches = runs.reduce((total, r) => total + r.rejectedMatches, 0);
+  // Dev replays receive only dev cases, so the caller passes the full-manifest hash computed by cli.mjs verify.
+  const pinnedHash = datasetHashOverride ?? datasetHash(cases);
+  return { datasetHash: pinnedHash, lessonsHash: hash(lessons), profile, trials, split, metrics, failedLanes,
+    rejectedMatches, ...(split === 'dev' ? { runs } : {}) };
 }

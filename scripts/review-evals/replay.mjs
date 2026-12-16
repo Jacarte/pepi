@@ -19,6 +19,7 @@ async function replay([cases, profile, trials, split, lessons]) {
   const report = await run(read(cases), {
     profile: `${profile}:${provider}/${model}:${effort}`, trials: Number(trials), split,
     lessons: lessons ? read(lessons) : [],
+    datasetHash: process.env.REVIEW_EVAL_DATASET_HASH || undefined,
     invoke(prompt) {
       const result = spawnSync('pi', flags, { input: prompt, encoding: 'utf8', timeout: 300_000, killSignal: 'SIGKILL' });
       if (result.error || result.status !== 0) throw new Error('Pi invocation failed');

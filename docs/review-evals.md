@@ -46,7 +46,13 @@ node scripts/review-evals/cli.mjs add "$HOME/src/project" "$HOME/review-evals/ca
 
 `add` freezes the diff and revisions. It computes each target's `priorFixes`
 from dev fixes that are ancestors of the target base. Keep this generated
-manifest intact. Replay trusts that ancestry information.
+manifest intact. Replay trusts that ancestry information, so verify it before
+every run. `verify` recomputes each pinned diff and `priorFixes` from Git and
+prints the full-manifest `datasetHash`:
+
+```bash
+node scripts/review-evals/cli.mjs verify "$HOME/src/project" "$HOME/review-evals/cases.json"
+```
 
 ## Compare a baseline with lessons
 
@@ -62,8 +68,15 @@ expected labels. Use data you can share with that provider.
 dagger call daggervals review-evals \
   --auth="file://$HOME/.pi/agent/auth.json" --agent-env="file://$HOME/review-evals/agent.env" \
   --agent-profile=codex --cases="$HOME/review-evals/cases.json" --trials=3 --split=dev \
+  --dataset-hash=<datasetHash from verify> \
   export --path="$HOME/review-evals/before.json"
 ```
+
+For `--split=dev` the function copies only dev cases into the container, so
+holdout diffs and labels never leave the host. Because the container cannot
+see the full manifest, pass the `datasetHash` printed by `verify` so reports
+from both arms still pin the whole curated set. `--split=holdout` takes no
+`--dataset-hash` and copies the full manifest.
 
 ```bash
 node scripts/review-evals/cli.mjs tune "$HOME/review-evals/before.json"
@@ -90,6 +103,17 @@ before `export` and change the export filename to `after.json`.
 ```bash
 node scripts/review-evals/cli.mjs compare "$HOME/review-evals/before.json" "$HOME/review-evals/after.json"
 ```
+
+`compare` requires equal `datasetHash`, `lessonsHash`, profile, trials and split.
+A baseline without frozen lessons records the hash of an empty lesson list.
+
+Each trial records `failedLanes`, the reviewer lanes whose output had an
+unanchored or malformed finding. Such a lane contributes no candidates, but the
+run continues. The report totals these as `failedLanes`; check that count before
+reading recall. Synthesis and non-JSON output still abort the run. A
+judge match counts only when its finding is in the labelled file and within
+ten lines of the expected line. Other proposed matches are dropped and counted
+as `rejectedMatches`.
 
 Read the selected split's deltas as after minus before. Recall is the fraction
 of known defects matched at P0 or P1 in a strict majority of trials (two of

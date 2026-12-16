@@ -35,10 +35,11 @@ test('reject incomplete trials, invalid findings, and non-bijective matches', ()
 });
 
 test('compare reports only for paired trials of the same suite', () => {
-  const a = { datasetHash: 'abc', profile: 'codex', split: 'dev', trials: 1, metrics: score([bug], [run(1, 'P2')]) };
+  const a = { datasetHash: 'abc', lessonsHash: 'def', profile: 'codex', split: 'dev', trials: 1,
+    metrics: score([bug], [run(1, 'P2')]) };
   const b = { ...a, metrics: score([bug], [run(1)]) };
   assert.deepEqual(compare(a, b).dev, { recall: 0.5, noise: null, importantNoise: null });
-  for (const key of ['datasetHash', 'profile', 'trials', 'split']) {
+  for (const key of ['datasetHash', 'lessonsHash', 'profile', 'trials', 'split']) {
     assert.throws(() => compare(a, { ...b, [key]: 'other' }), /incompatible/);
   }
 });
