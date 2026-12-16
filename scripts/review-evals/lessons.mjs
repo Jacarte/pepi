@@ -1,5 +1,4 @@
 // Host-only: reads frozen review lessons from live Hippocampus. Never import this from the Dagger container.
-import { createHash } from 'node:crypto';
 import { recall } from '../../extensions/hippocampus/core.ts';
 
 const TAG = 'review-lesson';
@@ -16,7 +15,7 @@ export function parseLessonRow(text, slug) {
   return { sourceId: match[2], text: match[3] };
 }
 
-// Keeps identical duplicates, refuses conflicting texts for one source, and refuses holdout or unknown sources.
+// Keeps identical duplicates, refuses conflicting texts for one source, and refuses holdout, unknown and non-replayable sources.
 export function snapshotLessons(rows, cases) {
   const bySource = new Map(cases.map(c => [c.id, c]));
   const seen = new Map();
@@ -25,6 +24,7 @@ export function snapshotLessons(rows, cases) {
     const source = bySource.get(row.sourceId);
     if (!source) throw new Error('unknown sourceId ' + row.sourceId);
     if (source.split === 'holdout') throw new Error('holdout case cannot supply lessons: ' + row.sourceId);
+    if (!source.fix || !source.expected.length) throw new Error('source lacks a fix or labelled bugs: ' + row.sourceId);
     const previous = seen.get(row.sourceId);
     if (previous === undefined) {
       seen.set(row.sourceId, row.text);
@@ -40,17 +40,18 @@ export function snapshotLessons(rows, cases) {
 export async function pullLessons({ config, identity, slug, cases, fetcher = fetch }) {
   if (!config.enabled) throw new Error('Hippocampus is disabled in settings');
   const skipped = [];
+  const returned = [];
   const recalled = await recall({ ...config, recallLimit: RECALL_LIMIT }, identity, `${TAG} ${slug}`, fetcher, {
     skip: row => {
+      // Auto-captured completed-activity rows were not written as explicit lessons.
+      if (row.capture_kind === 'completed_activity') return 'completed_activity capture';
       try { parseLessonRow(row.memory, slug); return undefined; } catch (error) { return error.message; }
     },
     skipped,
+    returned,
   });
-  if (recalled.length >= RECALL_LIMIT) throw new Error('lesson recall may be truncated; narrow the lesson set');
+  // Counts raw rows, including skipped ones: a full scope may hide lower-ranked lessons.
+  if (returned.some(count => count >= RECALL_LIMIT)) throw new Error('lesson recall may be truncated; narrow the lesson set');
   const rows = recalled.map(row => parseLessonRow(row.memory, slug));
   return { lessons: snapshotLessons(rows, cases), skipped: skipped.length };
-}
-
-export function snapshotHash(text) {
-  return createHash('sha256').update(text).digest('hex');
 }

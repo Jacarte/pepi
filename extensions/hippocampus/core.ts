@@ -277,7 +277,7 @@ function eligibleForRecall(record: any): boolean {
     source.type === "compaction-archive" || source.tier === "cold" || source.tier === "archive" || source.inject === false);
 }
 
-export interface RecalledMemory { id: string; memory: string; user_id: string; type?: string; created_at?: string; session_id?: string }
+export interface RecalledMemory { id: string; memory: string; user_id: string; type?: string; created_at?: string; session_id?: string; capture_kind?: string }
 /** Dedicated pin reads never use legacy/cwd scopes or the user's semantic query. At most 20 rows per scope,
  *  20 injected rows total and 2000 characters per row (before JSON quoting). */
 export async function recallPins(config: Config, identity: Identity, fetcher = fetch): Promise<RecalledMemory[]> {
@@ -313,6 +313,8 @@ export interface RecallOptions {
   skip?: (row: RecalledMemory) => string | undefined;
   /** Collects every row dropped by `skip` (cross-scope duplicates are dropped silently, as before). */
   skipped?: SkippedMemory[];
+  /** Collects the raw row count each scope returned, before eligibility, duplicate and skip filters. */
+  returned?: number[];
 }
 
 export async function recall(config: Config, identity: Identity, query: string | undefined, fetcher = fetch, options: RecallOptions = {}) {
@@ -328,13 +330,17 @@ export async function recall(config: Config, identity: Identity, query: string |
   const seen = new Set<string>();
   const perScope = scopes.map(({ userId, payload }) => {
     const rows: RecalledMemory[] = [];
-    for (const row of memoryRows(payload)) {
+    const raw = memoryRows(payload);
+    options.returned?.push(raw.length);
+    for (const row of raw) {
       if (!eligibleForRecall(row) || seen.has(row.id)) continue;
       seen.add(row.id);
       const type = [row.type, row.metadata?.type].find((value) => typeof value === "string" && value.trim());
       const sessionId = typeof row.metadata?.session_id === "string" ? row.metadata.session_id : undefined;
+      const captureKind = typeof row.metadata?.capture_kind === "string" ? row.metadata.capture_kind : undefined;
       const memory: RecalledMemory = {
         id: row.id, memory: redact(row.memory).slice(0, 2_000), user_id: userId, ...(type ? { type: type.trim().slice(0, 40) } : {}),
+        ...(captureKind ? { capture_kind: captureKind } : {}),
         ...(typeof row.created_at === "string" && !Number.isNaN(Date.parse(row.created_at)) ? { created_at: row.created_at } : {}),
         ...(sessionId ? { session_id: sessionId } : {})
       };

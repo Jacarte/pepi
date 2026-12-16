@@ -1,9 +1,9 @@
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildCase, discover, isAncestor, validateCase, verifyManifest } from './dataset.mjs';
+import { buildCase, discover, isAncestor, sha256Json, validateCase, verifyManifest } from './dataset.mjs';
 import { readConfig, resolveIdentity } from '../../extensions/hippocampus/core.ts';
-import { pullLessons, snapshotHash } from './lessons.mjs';
+import { pullLessons } from './lessons.mjs';
 import { compare } from './score.mjs';
 
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -50,7 +50,8 @@ function verify(repo, manifest) {
 }
 
 // Reads live memory on the host only. Replay and Dagger never receive Hippocampus credentials.
-async function pullLessonsCommand(repo, manifest, out) {
+// Lesson texts are printed first; nothing is written unless the user passes --approved after reviewing them.
+async function pullLessonsCommand(repo, manifest, out, approved) {
   const cases = read(manifest);
   if (!Array.isArray(cases)) throw new Error('Expected a JSON array of cases');
   cases.forEach(validateCase);
@@ -59,10 +60,20 @@ async function pullLessonsCommand(repo, manifest, out) {
   const prefix = 'git:github.com/';
   if (!identity.projectId.startsWith(prefix)) throw new Error('pull-lessons needs a github.com origin');
   const { lessons, skipped } = await pullLessons({ config, identity, slug: identity.projectId.slice(prefix.length), cases });
-  // Create the snapshot exclusively: a frozen lesson set is never overwritten.
+  if (!approved) {
+    console.log(JSON.stringify({ preview: lessons, skipped }, null, 2));
+    throw new Error('pull-lessons wrote nothing; review the lesson texts above, then rerun with --approved');
+  }
+  if (existsSync(out) || existsSync(out + '.sha256')) throw new Error('Refusing to overwrite an existing snapshot: ' + out);
+  // The sidecar pins the same canonical hash as the lessonsHash in every report.
   const text = JSON.stringify(lessons, null, 2) + '\n';
   writeFileSync(out, text, { flag: 'wx', mode: 0o600 });
-  writeFileSync(out + '.sha256', snapshotHash(text) + '\n', { flag: 'wx', mode: 0o600 });
+  try {
+    writeFileSync(out + '.sha256', sha256Json(lessons) + '\n', { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    unlinkSync(out);
+    throw error;
+  }
   return { lessons: lessons.length, skipped, snapshot: out };
 }
 
@@ -76,14 +87,16 @@ function tune(report) {
 }
 
 async function main([command, ...args]) {
-  const [a, b, c] = args;
-  if (command === 'pull-lessons' && args.length === 3) return pullLessonsCommand(a, b, c);
+  const [a, b, c, d] = args;
+  if (command === 'pull-lessons' && (args.length === 3 || (args.length === 4 && d === '--approved'))) {
+    return pullLessonsCommand(a, b, c, d === '--approved');
+  }
   if (command === 'discover' && [1, 2].includes(args.length)) return discover(a, b === undefined ? undefined : Number(b));
   if (command === 'add' && args.length === 3) return add(a, b, c);
   if (command === 'compare' && args.length === 2) return compare(read(a), read(b));
   if (command === 'tune' && args.length === 1) return tune(read(a));
   if (command === 'verify' && args.length === 2) return verify(a, b);
-  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | verify REPO MANIFEST | pull-lessons REPO MANIFEST OUT | compare BEFORE AFTER | tune REPORT');
+  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | verify REPO MANIFEST | pull-lessons REPO MANIFEST OUT [--approved] | compare BEFORE AFTER | tune REPORT');
 }
 
 try {

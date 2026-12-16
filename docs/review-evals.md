@@ -90,19 +90,22 @@ tagged rows, and writes the frozen snapshot with a sibling `lessons.json.sha256`
 
 ```bash
 node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json"
+node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json" --approved
 ```
 
-This is the only permitted read of live memory. Run it only after the user
-explicitly approves it. It requires a github.com origin and enabled Hippocampus
-settings. It refuses unknown or holdout `sourceId`s, rows over 1000 characters,
-conflicting texts for one source, and recall that may be truncated at 20 rows.
-Identical duplicates collapse. Writes are exclusive, so an existing snapshot is
-never overwritten. There is no `push-lesson`; add or promote memories by hand
-through the normal Hippocampus workflow. Review the snapshot text before
-replay, because only the `sourceId` is checked against the manifest. Omit raw
-evidence, answers, and details of future changes.
- Give the trigger, failure mode and
-check. Omit raw evidence, answers, and details of future changes.
+This is the only permitted read of live memory. Without `--approved` the command
+prints the lesson texts and writes nothing; read them, then rerun with
+`--approved` only after the user explicitly approves the snapshot. It requires a
+github.com origin and enabled Hippocampus settings. It refuses unknown or holdout
+`sourceId`s, sources without a fix or labelled bugs, rows over 1000 characters,
+rows auto-captured as `completed_activity`, conflicting texts for one source, and
+recall where any scope returned 20 or more raw rows (skipped rows count). Identical
+duplicates collapse. Both output paths must be absent; writes are exclusive. The
+`.sha256` sidecar holds the same canonical hash as the `lessonsHash` in reports.
+There is no `push-lesson`; add or promote memories by hand through the normal
+Hippocampus workflow. Review the snapshot text before replay, because only the
+`sourceId` is checked against the manifest. Omit raw evidence, answers, and
+details of future changes.
 
 ```json
 [

@@ -10,12 +10,13 @@ code. Keep private files outside Pepi and the target repository. Never post
 reviews or write live memory for this task.
 
 Live memory has one exception: `pull-lessons REPO MANIFEST OUT` reads Hippocampus
-to export a frozen `lessons.json`. Run it only after the user explicitly approves
-that read for this request. Never run `push-lesson`, never call `mem0_memory`,
+to export a frozen `lessons.json`. Run it first without `--approved` to print the
+lesson texts, show them to the user, then add `--approved` only after the user
+explicitly approves that snapshot for this request. Never run `push-lesson`, never call `mem0_memory`,
 and never give replay Hippocampus access. Replay stays memory-off.
 
 - `discover REPO [limit]`, `add REPO MANIFEST CASE_JSON`, `verify REPO MANIFEST`,
-  `pull-lessons REPO MANIFEST OUT` (approved read only), `compare BEFORE AFTER`
+  `pull-lessons REPO MANIFEST OUT [--approved]` (approved write only), `compare BEFORE AFTER`
   and `tune REPORT` use `node scripts/review-evals/cli.mjs` with that subcommand
   and those arguments. Show leads for human verification. Add only a curated
   case the user has approved. Never infer that an unlabeled change is clean.

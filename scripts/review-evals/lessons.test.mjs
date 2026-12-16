@@ -6,7 +6,7 @@ const slug = 'github.com/acme/app';
 const row = (text, id = 'r1') => ({ id, memory: text, user_id: 'u' });
 const tagged = (source, text) => `[review-lesson ${slug}] sourceId:${source} ${text}`;
 const cases = [
-  { id: 'cache-1', split: 'dev' },
+  { id: 'cache-1', split: 'dev', fix: 'a'.repeat(40), expected: [{ id: 'x' }] },
   { id: 'hold-1', split: 'holdout' },
 ];
 const config = { enabled: true, baseUrl: 'https://h.example', userId: 'u', requestTimeoutMs: 1000,
@@ -51,4 +51,25 @@ test('pullLessons refuses disabled config and possibly truncated recall', async 
   await assert.rejects(pullLessons({ config: { ...config, enabled: false }, identity, slug, cases, fetcher: fetcherWith([]) }), /disabled/);
   const full = Array.from({ length: 20 }, (_, i) => row(tagged('cache-1', 'x' + i), 'r' + i));
   await assert.rejects(pullLessons({ config, identity, slug, cases, fetcher: fetcherWith(full) }), /truncated/);
+});
+
+test('truncation counts raw rows, so 20 returned rows with skipped ones still fail', async () => {
+  const mixed = Array.from({ length: 20 }, (_, i) => i < 15 ? row(tagged('cache-1', 'x' + i), 'r' + i) : row('untagged', 'r' + i));
+  await assert.rejects(pullLessons({ config, identity, slug, cases, fetcher: fetcherWith(mixed) }), /truncated/);
+});
+
+test('snapshot refuses sources without a fix or labelled bugs', () => {
+  const replayable = [{ id: 'fixed', split: 'dev', fix: 'a'.repeat(40), expected: [{ id: 'x' }] }];
+  assert.deepEqual(snapshotLessons([{ sourceId: 'fixed', text: 'a' }], replayable), [{ sourceId: 'fixed', text: 'a' }]);
+  assert.throws(() => snapshotLessons([{ sourceId: 'clean', text: 'a' }],
+    [{ id: 'clean', split: 'dev', fix: null, expected: [] }]), /lacks a fix/);
+  assert.throws(() => snapshotLessons([{ sourceId: 'nofix', text: 'a' }],
+    [{ id: 'nofix', split: 'dev', fix: null, expected: [{ id: 'x' }] }]), /lacks a fix/);
+});
+
+test('pullLessons skips completed-activity captures', async () => {
+  const auto = { ...row(tagged('cache-1', 'Auto text.'), 'auto'), metadata: { capture_kind: 'completed_activity' } };
+  const result = await pullLessons({ config, identity, slug, cases, fetcher: fetcherWith([auto]) });
+  assert.deepEqual(result.lessons, []);
+  assert.equal(result.skipped, 1);
 });
