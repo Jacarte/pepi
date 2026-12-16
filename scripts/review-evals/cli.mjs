@@ -1,5 +1,9 @@
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { buildCase, discover, isAncestor, validateCase, verifyManifest } from './dataset.mjs';
+import { readConfig, resolveIdentity } from '../../extensions/hippocampus/core.ts';
+import { pullLessons, snapshotHash } from './lessons.mjs';
 import { compare } from './score.mjs';
 
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -45,6 +49,23 @@ function verify(repo, manifest) {
   return verifyManifest(repo, read(manifest));
 }
 
+// Reads live memory on the host only. Replay and Dagger never receive Hippocampus credentials.
+async function pullLessonsCommand(repo, manifest, out) {
+  const cases = read(manifest);
+  if (!Array.isArray(cases)) throw new Error('Expected a JSON array of cases');
+  cases.forEach(validateCase);
+  const config = readConfig(join(homedir(), '.pi', 'agent'));
+  const identity = resolveIdentity(config, repo);
+  const prefix = 'git:github.com/';
+  if (!identity.projectId.startsWith(prefix)) throw new Error('pull-lessons needs a github.com origin');
+  const { lessons, skipped } = await pullLessons({ config, identity, slug: identity.projectId.slice(prefix.length), cases });
+  // Create the snapshot exclusively: a frozen lesson set is never overwritten.
+  const text = JSON.stringify(lessons, null, 2) + '\n';
+  writeFileSync(out, text, { flag: 'wx', mode: 0o600 });
+  writeFileSync(out + '.sha256', snapshotHash(text) + '\n', { flag: 'wx', mode: 0o600 });
+  return { lessons: lessons.length, skipped, snapshot: out };
+}
+
 function tune(report) {
   const misses = report.metrics?.dev?.misses;
   if (report.split !== 'dev' || !Array.isArray(misses)) throw new Error('Tuning requires a dev report');
@@ -54,18 +75,19 @@ function tune(report) {
   };
 }
 
-function main([command, ...args]) {
+async function main([command, ...args]) {
   const [a, b, c] = args;
+  if (command === 'pull-lessons' && args.length === 3) return pullLessonsCommand(a, b, c);
   if (command === 'discover' && [1, 2].includes(args.length)) return discover(a, b === undefined ? undefined : Number(b));
   if (command === 'add' && args.length === 3) return add(a, b, c);
   if (command === 'compare' && args.length === 2) return compare(read(a), read(b));
   if (command === 'tune' && args.length === 1) return tune(read(a));
   if (command === 'verify' && args.length === 2) return verify(a, b);
-  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | verify REPO MANIFEST | compare BEFORE AFTER | tune REPORT');
+  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | verify REPO MANIFEST | pull-lessons REPO MANIFEST OUT | compare BEFORE AFTER | tune REPORT');
 }
 
 try {
-  console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
+  console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
