@@ -41,7 +41,9 @@ export async function pullLessons({ config, identity, slug, cases, fetcher = fet
   if (!config.enabled) throw new Error('Hippocampus is disabled in settings');
   const skipped = [];
   const returned = [];
-  const recalled = await recall({ ...config, recallLimit: RECALL_LIMIT }, identity, `${TAG} ${slug}`, fetcher, {
+  // Each scope returns at most RECALL_LIMIT raw rows, so scaling the merged cap by scope count keeps every eligible row.
+  const recallLimit = RECALL_LIMIT * identity.readUserIds.length;
+  const recalled = await recall({ ...config, recallLimit }, identity, `${TAG} ${slug}`, fetcher, {
     skip: row => {
       // Auto-captured completed-activity rows were not written as explicit lessons.
       if (row.capture_kind === 'completed_activity') return 'completed_activity capture';

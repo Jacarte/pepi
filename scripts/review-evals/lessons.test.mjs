@@ -73,3 +73,17 @@ test('pullLessons skips completed-activity captures', async () => {
   assert.deepEqual(result.lessons, []);
   assert.equal(result.skipped, 1);
 });
+
+test('pullLessons keeps every lesson across two readUserIds scopes', async () => {
+  const scoped = Array.from({ length: 24 }, (_, i) => `s${i}`);
+  const manyCases = scoped.map(id => ({ id, split: 'dev', fix: 'a'.repeat(40), expected: [{ id: 'x' }] }));
+  const twoScopes = { ...identity, readUserIds: ['u:project:x', 'u:project:legacy'] };
+  const fetcher = async (url, init) => {
+    const { user_id: userId } = JSON.parse(init.body);
+    const half = userId === 'u:project:x' ? scoped.slice(0, 12) : scoped.slice(12);
+    return new Response(JSON.stringify({ results: half.map((source, i) => row(tagged(source, 'Lesson ' + source), userId + i)) }), { status: 200 });
+  };
+  const result = await pullLessons({ config, identity: twoScopes, slug, cases: manyCases, fetcher });
+  assert.equal(result.lessons.length, 24);
+  assert.deepEqual(result.lessons.map(l => l.sourceId).sort(), [...scoped].sort());
+});

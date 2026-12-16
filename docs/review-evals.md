@@ -90,12 +90,14 @@ tagged rows, and writes the frozen snapshot with a sibling `lessons.json.sha256`
 
 ```bash
 node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json"
-node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json" --approved
+node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json" --approved <lessonsHash>
 ```
 
 This is the only permitted read of live memory. Without `--approved` the command
-prints the lesson texts and writes nothing; read them, then rerun with
-`--approved` only after the user explicitly approves the snapshot. It requires a
+prints the lesson texts and their `lessonsHash`, and writes nothing. Read them, then
+rerun with `--approved <lessonsHash>` only after the user explicitly approves that
+exact hash. The write recalls memory again and refuses, writing nothing, if the
+re-recalled lessons hash differently from the approved one. It requires a
 github.com origin and enabled Hippocampus settings. It refuses unknown or holdout
 `sourceId`s, sources without a fix or labelled bugs, rows over 1000 characters,
 rows auto-captured as `completed_activity`, conflicting texts for one source, and
