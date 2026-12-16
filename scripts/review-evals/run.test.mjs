@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { run } from './run.mjs';
+import { datasetHash } from './dataset.mjs';
 
 const bug = {
   id: 'early', split: 'dev', base: 'a'.repeat(40), head: 'b'.repeat(40), fix: 'c'.repeat(40),
@@ -132,4 +133,33 @@ echo '{"findings":[]}'
       '--no-prompt-templates', '--no-context-files', '--no-approve', '--provider', 'demo', '--model', 'm', '--thinking', 'low']);
   assert.equal(readFileSync(dir + '/prompt.txt', 'utf8').includes(later.head), false);
   assert.equal(JSON.parse(readFileSync(dir + '/report.json', 'utf8')).datasetHash, 'a'.repeat(64));
+});
+
+test('duplicate judge matches for one expected bug keep the first gated match', async () => {
+  const lines = Array.from({ length: 6 }, (_, i) => `+line ${i + 1}`).join('\n');
+  const diff = `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1,6 @@\n${lines}\n`;
+  const twice = { ...bug, diff, expected: [{ id: 'f1', file: 'x', line: 1, description: 'hidden expected bug' }] };
+  const report = await run([twice], { ...options, invoke(prompt) {
+    if (prompt.startsWith('Match')) return JSON.stringify({ matches: [{ expectedId: 'f1', findingIndex: 0 },
+      { expectedId: 'f1', findingIndex: 1 }] });
+    if (prompt.includes('Review lane: synthesis.')) return JSON.stringify({ findings: [
+      { ...finding, line: 2 }, { ...finding, line: 3 }] });
+    return JSON.stringify({ findings: [] });
+  } });
+  assert.deepEqual(report.runs[0].matches, [{ expectedId: 'f1', findingIndex: 0 }]);
+  assert.equal(report.runs[0].rejectedMatches, 1);
+  assert.equal(report.metrics.dev.caught, 1);
+});
+
+test('reports pin the selected split content and count trials where every lane failed', async () => {
+  const report = await run([bug, later], { ...options, invoke(prompt) {
+    if (prompt.includes('Review lane:') && !prompt.includes('Review lane: synthesis.')) {
+      return JSON.stringify({ findings: [{ ...finding, line: 9 }] });
+    }
+    return JSON.stringify({ findings: [] });
+  } });
+  assert.match(report.selectedHash, /^[0-9a-f]{64}$/);
+  assert.equal(report.selectedHash, datasetHash([bug]));
+  assert.equal(report.allLanesFailedTrials, 1);
+  assert.equal(report.failedLanes, 4);
 });

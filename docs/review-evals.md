@@ -122,8 +122,12 @@ before `export` and change the export filename to `after.json`.
 node scripts/review-evals/cli.mjs compare "$HOME/review-evals/before.json" "$HOME/review-evals/after.json"
 ```
 
-`compare` requires equal `datasetHash`, `lessonsHash`, profile, trials and split.
-A baseline without frozen lessons records the hash of an empty lesson list.
+`compare` requires equal `datasetHash`, `selectedHash` (the hash of the split's
+cases), profile, trials and split. `lessonsHash` must be a valid digest on both
+reports. A baseline without frozen lessons records the hash of an empty lesson
+list; the lessons arm may then differ from it, but two lessons arms must match.
+`compare` prints `failedLanes` and `rejectedMatches` for each report and fails if
+any trial had every reviewer lane fail.
 
 Each trial records `failedLanes`, the reviewer lanes whose output had an
 unanchored or malformed finding. Such a lane contributes no candidates, but the

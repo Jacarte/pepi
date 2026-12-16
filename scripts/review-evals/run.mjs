@@ -1,8 +1,6 @@
-import { createHash } from 'node:crypto';
-import { changedLines, datasetHash, validateCase } from './dataset.mjs';
+import { changedLines, datasetHash, sha256Json, validateCase } from './dataset.mjs';
 import { score } from './score.mjs';
 
-const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 // Judge matches must also land on the labelled file and within this many lines of the expected line.
 const MATCH_LINE_WINDOW = 10;
 const LANES = ['correctness', 'tests', 'maintainability', 'code-only'];
@@ -75,7 +73,12 @@ async function trialRun(invoke, c, trial, lessons, lines) {
     ].join('\n'), { expected: c.expected, findings });
     if (!Array.isArray(result?.matches)) throw new Error('Missing judge matches');
     const proposed = result.matches.map(m => ({ expectedId: m?.expectedId, findingIndex: m?.findingIndex }));
-    matches = proposed.filter(m => gateMatch(m, c.expected, findings));
+    const matchedIds = new Set();
+    matches = proposed.filter(m => {
+      if (!gateMatch(m, c.expected, findings) || matchedIds.has(m.expectedId)) return false;
+      matchedIds.add(m.expectedId);
+      return true;
+    });
     rejectedMatches = proposed.length - matches.length;
   }
   return { caseId: c.id, trial, findings, matches, dismissed: [], failedLanes, rejectedMatches };
@@ -107,8 +110,9 @@ export async function run(cases, { profile, trials, split, lessons = [], dataset
   const metrics = score(selected, runs);
   const failedLanes = runs.reduce((total, r) => total + r.failedLanes.length, 0);
   const rejectedMatches = runs.reduce((total, r) => total + r.rejectedMatches, 0);
+  const allLanesFailedTrials = runs.filter(r => r.failedLanes.length === LANES.length).length;
   // Dev replays receive only dev cases, so the caller passes the full-manifest hash computed by cli.mjs verify.
   const pinnedHash = datasetHashOverride ?? datasetHash(cases);
-  return { datasetHash: pinnedHash, lessonsHash: hash(lessons), profile, trials, split, metrics, failedLanes,
-    rejectedMatches, ...(split === 'dev' ? { runs } : {}) };
+  return { datasetHash: pinnedHash, selectedHash: datasetHash(selected), lessonsHash: sha256Json(lessons), profile,
+    trials, split, metrics, failedLanes, rejectedMatches, allLanesFailedTrials, ...(split === 'dev' ? { runs } : {}) };
 }

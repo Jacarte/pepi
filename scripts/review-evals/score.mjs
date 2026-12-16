@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sha256Json } from './dataset.mjs';
 
 const important = finding => finding.severity === 'P0' || finding.severity === 'P1';
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -80,11 +81,28 @@ export function score(cases, runs) {
   return { dev: summarize('dev'), holdout: summarize('holdout') };
 }
 
+const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const EMPTY_LESSONS_HASH = sha256Json([]);
+
+// Counts shown by compare. Any trial where every reviewer lane failed is a silent miss, so it fails the comparison.
+function reviewHealth(report) {
+  assert(Number.isSafeInteger(report.failedLanes) && report.failedLanes >= 0 &&
+    Number.isSafeInteger(report.rejectedMatches) && report.rejectedMatches >= 0, 'missing review counts');
+  assert(report.allLanesFailedTrials === 0, 'trial with every reviewer lane failed');
+  return { failedLanes: report.failedLanes, rejectedMatches: report.rejectedMatches };
+}
+
 export function compare(before, after) {
-  for (const key of ['datasetHash', 'lessonsHash', 'profile', 'trials', 'split']) {
-    assert(before[key] === after[key] && (key === 'trials' ? positive(before[key]) : text(before[key])),
-      'incompatible ' + key);
+  for (const key of ['datasetHash', 'selectedHash']) {
+    assert(before[key] === after[key] && digest(before[key]), 'incompatible ' + key);
   }
+  for (const key of ['profile', 'split']) {
+    assert(before[key] === after[key] && text(before[key]), 'incompatible ' + key);
+  }
+  assert(before.trials === after.trials && positive(before.trials), 'incompatible trials');
+  // The baseline arm has no frozen lessons, so it records the empty list. Otherwise both arms must share one lesson set.
+  assert(digest(before.lessonsHash) && digest(after.lessonsHash) &&
+    (before.lessonsHash === EMPTY_LESSONS_HASH || before.lessonsHash === after.lessonsHash), 'incompatible lessonsHash');
   function delta(split) {
     const a = before.metrics[split], b = after.metrics[split];
     assert(a.total === b.total && a.cleanReviews === b.cleanReviews, 'incompatible denominators');
@@ -97,5 +115,8 @@ export function compare(before, after) {
     }
     return result;
   }
-  return { dev: delta('dev'), holdout: delta('holdout') };
+  const beforeHealth = reviewHealth(before), afterHealth = reviewHealth(after);
+  return { dev: delta('dev'), holdout: delta('holdout'),
+    failedLanes: { before: beforeHealth.failedLanes, after: afterHealth.failedLanes },
+    rejectedMatches: { before: beforeHealth.rejectedMatches, after: afterHealth.rejectedMatches } };
 }
