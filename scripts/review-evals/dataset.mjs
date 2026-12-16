@@ -87,9 +87,14 @@ export function isAncestor(repo, older, newer) {
   }
 }
 
+// Canonical hash of a JSON value. Reports pin content through this helper.
+export function sha256Json(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
 // Hashes the complete manifest, including priorFixes, so reports pin the exact curated content.
 export function datasetHash(cases) {
-  return createHash('sha256').update(JSON.stringify(cases)).digest('hex');
+  return sha256Json(cases);
 }
 
 // Recomputes each case's pinned diff and priorFixes from Git. Replay trusts these fields, so verify them first.
