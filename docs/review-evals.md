@@ -60,9 +60,19 @@ Use the same profile, model, Pepi revision, dataset and trial count in both
 runs. Obtain explicit approval before spending model credits. Each trial
 calls Pi five times for correctness, tests, maintainability, code-only and
 synthesis, then once more when both expected and reported findings exist.
-Pi runs without tools, extensions, live memory or GitHub access. The model
+Pi runs without tools, memory or GitHub access. It loads no extensions except
+the npm provider packages listed in the profile's `packages` (names starting
+with `pi-provider-`), passed with `-e` so the model provider resolves. The model
 provider receives diffs and eligible hints. Only the matching judge receives
 expected labels. Use data you can share with that provider.
+
+Regenerate the Dagger bindings after changing the daggervals module, and commit
+them with it. A stale `dagger.gen.go` hides new functions: `review-evals` was
+unknown until the bindings were regenerated.
+
+```bash
+DAGGER_NO_NAG=1 dagger generate --go-sdk -y
+```
 
 ```bash
 dagger call daggervals review-evals \

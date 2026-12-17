@@ -118,6 +118,7 @@ test('Pi spawn arguments are exact and the prompt contains only the selected spl
   mkdirSync(dir + '/.pi/agent', { recursive: true });
   writeFileSync(dir + '/.pi/agent/settings.json', JSON.stringify({
     defaultProvider: 'demo', defaultThinkingLevel: 'low', defaultModel: 'm',
+    packages: ['npm:pi-codegraph', 'npm:pi-provider-demo', './packages/pi-local'],
   }));
   writeFileSync(dir + '/cases.json', JSON.stringify([bug, later]));
   writeFileSync(dir + '/pi', `#!/bin/sh
@@ -129,8 +130,8 @@ echo '{"findings":[]}'
     { cwd: dir, env: { HOME: dir, PATH: dir + ':' + process.env.PATH, REVIEW_EVAL_DATASET_HASH: 'a'.repeat(64) }, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(readFileSync(dir + '/args.txt', 'utf8').trim().split('\n'),
-    ['--print', '--no-tools', '--no-session', '--no-mcp', '--no-extensions', '--no-skills',
-      '--no-prompt-templates', '--no-context-files', '--no-approve', '--provider', 'demo', '--model', 'm', '--thinking', 'low']);
+    ['--print', '--no-tools', '--no-session', '--no-mcp', '--no-extensions', '--extension', 'npm:pi-provider-demo',
+      '--no-skills', '--no-prompt-templates', '--no-context-files', '--no-approve', '--provider', 'demo', '--model', 'm', '--thinking', 'low']);
   assert.equal(readFileSync(dir + '/prompt.txt', 'utf8').includes(later.head), false);
   assert.equal(JSON.parse(readFileSync(dir + '/report.json', 'utf8')).datasetHash, 'a'.repeat(64));
 });
