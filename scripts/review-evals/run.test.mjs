@@ -164,3 +164,11 @@ test('reports pin the selected split content and count trials where every lane f
   assert.equal(report.allLanesFailedTrials, 1);
   assert.equal(report.failedLanes, 4);
 });
+
+test('a reply wrapped in one Markdown code fence is accepted', async () => {
+  const invoke = prompt => '```json\n' + (prompt.startsWith('Match') ? JSON.stringify({ matches: [] })
+    : JSON.stringify({ findings: [finding] })) + '\n```\n';
+  const report = await run([bug], { ...options, lessons: [], invoke });
+  assert.equal(report.split, 'dev');
+  await assert.rejects(run([bug], { ...options, lessons: [], invoke: () => 'text ```json\n{}\n``` more' }), /Invalid JSON/);
+});
