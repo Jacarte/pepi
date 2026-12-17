@@ -863,6 +863,69 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 				}
 			}
 			return (*Daggervals).RecomputeMetrics(&parent, ctx, cache, tasksRepo)
+		case "ReviewEvals":
+			var parent Daggervals
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			var auth *dagger.Secret
+			if inputArgs["auth"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["auth"]), &auth)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg auth", err))
+				}
+			}
+			var agentEnv *dagger.File
+			if inputArgs["agentEnv"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["agentEnv"]), &agentEnv)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg agentEnv", err))
+				}
+			}
+			var agentProfile string
+			if inputArgs["agentProfile"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["agentProfile"]), &agentProfile)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg agentProfile", err))
+				}
+			}
+			var cases *dagger.File
+			if inputArgs["cases"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["cases"]), &cases)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg cases", err))
+				}
+			}
+			var lessons *dagger.File
+			if inputArgs["lessons"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["lessons"]), &lessons)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg lessons", err))
+				}
+			}
+			var trials int
+			if inputArgs["trials"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["trials"]), &trials)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg trials", err))
+				}
+			}
+			var split string
+			if inputArgs["split"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["split"]), &split)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg split", err))
+				}
+			}
+			var datasetHash string
+			if inputArgs["datasetHash"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["datasetHash"]), &datasetHash)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg datasetHash", err))
+				}
+			}
+			return (*Daggervals).ReviewEvals(&parent, ctx, auth, agentEnv, agentProfile, cases, lessons, trials, split, datasetHash)
 		case "TaskAgentFiles":
 			var parent Daggervals
 			err = json.Unmarshal(parentJSON, &parent)
@@ -1079,6 +1142,19 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 							WithSourceMap(dag.SourceMap("main.go", 577, 1)).
 							WithArg("cache", dag.TypeDef().WithListOf(dag.TypeDef().WithObject("File")), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 579, 2)}).
 							WithArg("tasksRepo", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("main.go", 580, 2)})).
+					WithFunction(
+						dag.Function("ReviewEvals",
+							dag.TypeDef().WithObject("File")).
+							WithDescription("ReviewEvals replays frozen review cases without connecting to live Hippocampus.").
+							WithSourceMap(dag.SourceMap("review.go", 18, 1)).
+							WithArg("auth", dag.TypeDef().WithObject("Secret"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("review.go", 20, 2)}).
+							WithArg("agentEnv", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("review.go", 21, 2)}).
+							WithArg("agentProfile", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{SourceMap: dag.SourceMap("review.go", 22, 2)}).
+							WithArg("cases", dag.TypeDef().WithObject("File"), dagger.FunctionWithArgOpts{Description: "Frozen review cases, including grader-only labels.", SourceMap: dag.SourceMap("review.go", 24, 2)}).
+							WithArg("lessons", dag.TypeDef().WithObject("File").WithOptional(true), dagger.FunctionWithArgOpts{Description: "Frozen review lessons for the comparison arm.", SourceMap: dag.SourceMap("review.go", 27, 2)}).
+							WithArg("trials", dag.TypeDef().WithKind(dagger.TypeDefKindIntegerKind), dagger.FunctionWithArgOpts{Description: "Independent trials per case.", SourceMap: dag.SourceMap("review.go", 30, 2), DefaultValue: dagger.JSON("3")}).
+							WithArg("split", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "Dataset partition to evaluate.", SourceMap: dag.SourceMap("review.go", 33, 2), DefaultValue: dagger.JSON("\"dev\"")}).
+							WithArg("datasetHash", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "SHA-256 of the full manifest from `cli.mjs verify`. Required for dev because dev runs omit holdout cases.", SourceMap: dag.SourceMap("review.go", 36, 2)})).
 					WithFunction(
 						dag.Function("TaskAgentFiles",
 							dag.TypeDef().WithListOf(dag.TypeDef().WithKind(dagger.TypeDefKindStringKind))).
