@@ -142,8 +142,31 @@ node scripts/review-evals/cli.mjs tune "$HOME/review-evals/before.json"
 ```
 
 Check dev misses against their fixes. Freeze manually approved, generalized
-Hippocampus lessons in `lessons.json`. Give the trigger, failure mode and
-check. Omit raw evidence, answers, and details of future changes.
+Hippocampus lessons in `lessons.json`. Lessons live in Hippocampus as rows
+whose text is `[review-lesson owner/repo] sourceId:<case id> <lesson>`. The
+host-side `pull-lessons` command reads those rows, keeps only this project's
+tagged rows, and writes the frozen snapshot with a sibling `lessons.json.sha256`:
+
+```bash
+node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json"
+node scripts/review-evals/cli.mjs pull-lessons "$HOME/src/project" "$HOME/review-evals/cases.json" "$HOME/review-evals/lessons.json" --approved <lessonsHash>
+```
+
+This is the only permitted read of live memory. Without `--approved` the command
+prints the lesson texts and their `lessonsHash`, and writes nothing. Read them, then
+rerun with `--approved <lessonsHash>` only after the user explicitly approves that
+exact hash. The write recalls memory again and refuses, writing nothing, if the
+re-recalled lessons hash differently from the approved one. It requires a
+github.com origin and enabled Hippocampus settings. It refuses unknown or holdout
+`sourceId`s, sources without a fix or labelled bugs, rows over 1000 characters,
+rows auto-captured as `completed_activity`, conflicting texts for one source, and
+recall where any scope returned 20 or more raw rows (skipped rows count). Identical
+duplicates collapse. Both output paths must be absent; writes are exclusive. The
+`.sha256` sidecar holds the same canonical hash as the `lessonsHash` in reports.
+There is no `push-lesson`; add or promote memories by hand through the normal
+Hippocampus workflow. Review the snapshot text before replay, because only the
+`sourceId` is checked against the manifest. Omit raw evidence, answers, and
+details of future changes.
 
 ```json
 [
@@ -186,6 +209,11 @@ real issue. Audit dev findings and judge matches before interpreting changes.
 A null metric has no applicable cases.
 
 Once lessons are fixed, repeat both arms with `--split=holdout` and fresh
-output paths. Compare aggregate scores only. Keep holdout examples out of
+output paths. Holdout runs omit `--dataset-hash` because the container sees the
+full manifest. Compare aggregate scores only. Keep holdout examples out of
 tuning. Reports omit individual holdout runs, but the manifest contains
 the answers. Small differences may reflect sampling variation.
+
+Promote a lesson to a pinned Hippocampus memory only after holdout improves
+without more noise. This is a human decision, and the repository performs no
+automated promotion.
