@@ -1,0 +1,66 @@
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { buildCase, discover, isAncestor, validateCase } from './dataset.mjs';
+import { compare } from './score.mjs';
+
+const read = path => JSON.parse(readFileSync(path, 'utf8'));
+
+function add(repo, manifest, input) {
+  const next = buildCase(repo, read(input));
+  // Serialize curators and replace the old manifest only after every check passes.
+  const temp = manifest + '.tmp';
+  writeFileSync(temp, '', { flag: 'wx', mode: 0o600 });
+  try {
+    let cases;
+    try {
+      cases = read(manifest);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      cases = [];
+    }
+    if (!Array.isArray(cases)) throw new Error('Expected a JSON array of cases');
+    for (const c of cases) {
+      validateCase(c);
+      if (buildCase(repo, c).diff !== c.diff) throw new Error('Pinned diff changed for ' + c.id);
+    }
+    cases.push(next);
+    for (const key of ['id', 'head']) {
+      if (new Set(cases.map(c => c[key])).size !== cases.length) throw new Error('Duplicate case ' + key);
+    }
+    const fixes = new Set(cases.filter(c => c.split === 'dev' && c.fix).map(c => c.fix));
+    for (const c of cases) {
+      c.priorFixes = [...fixes].filter(fix => isAncestor(repo, fix, c.base)).sort();
+      validateCase(c);
+    }
+    writeFileSync(temp, JSON.stringify(cases, null, 2) + '\n');
+    renameSync(temp, manifest);
+    return { added: next.id, count: cases.length };
+  } catch (error) {
+    unlinkSync(temp);
+    throw error;
+  }
+}
+
+function tune(report) {
+  const misses = report.metrics?.dev?.misses;
+  if (report.split !== 'dev' || !Array.isArray(misses)) throw new Error('Tuning requires a dev report');
+  return {
+    misses: misses.map(({ caseId, expectedId, hits, trials }) => ({ caseId, expectedId, hits, trials })),
+    guidance: 'Verify each missed bug against its fix. Write a short trigger, failure mode and check as {sourceId: caseId, text: lesson}. Save the reviewed array separately. Compare against the same dev baseline before evaluating holdout.',
+  };
+}
+
+function main([command, ...args]) {
+  const [a, b, c] = args;
+  if (command === 'discover' && [1, 2].includes(args.length)) return discover(a, b === undefined ? undefined : Number(b));
+  if (command === 'add' && args.length === 3) return add(a, b, c);
+  if (command === 'compare' && args.length === 2) return compare(read(a), read(b));
+  if (command === 'tune' && args.length === 1) return tune(read(a));
+  throw new Error('Usage: cli.mjs discover REPO [limit] | add REPO MANIFEST CASE_JSON | compare BEFORE AFTER | tune REPORT');
+}
+
+try {
+  console.log(JSON.stringify(main(process.argv.slice(2)), null, 2));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
