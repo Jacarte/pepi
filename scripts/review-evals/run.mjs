@@ -64,7 +64,15 @@ async function trialRun(invoke, c, trial, lessons, lines) {
       failedLanes.push(lane);
     }
   }
-  const findings = await review(invoke, 'synthesis', { diff: c.diff, lessons, candidates }, lines);
+  let findings = [];
+  let synthesisFailed = false;
+  try {
+    findings = await review(invoke, 'synthesis', { diff: c.diff, lessons, candidates }, lines);
+  } catch (error) {
+    // An empty finding list skips the judge, so the trial counts as a miss.
+    if (!(error instanceof InvalidReview)) throw error;
+    synthesisFailed = true;
+  }
   let matches = [];
   let rejectedMatches = 0;
   if (findings.length && c.expected.length) {
@@ -83,7 +91,7 @@ async function trialRun(invoke, c, trial, lessons, lines) {
     });
     rejectedMatches = proposed.length - matches.length;
   }
-  return { caseId: c.id, trial, findings, matches, dismissed: [], failedLanes, rejectedMatches };
+  return { caseId: c.id, trial, findings, matches, dismissed: [], failedLanes, rejectedMatches, synthesisFailed };
 }
 
 export async function run(cases, { profile, trials, split, lessons = [], datasetHash: datasetHashOverride, invoke }) {
@@ -113,8 +121,9 @@ export async function run(cases, { profile, trials, split, lessons = [], dataset
   const failedLanes = runs.reduce((total, r) => total + r.failedLanes.length, 0);
   const rejectedMatches = runs.reduce((total, r) => total + r.rejectedMatches, 0);
   const allLanesFailedTrials = runs.filter(r => r.failedLanes.length === LANES.length).length;
+  const synthesisFailedTrials = runs.filter(r => r.synthesisFailed).length;
   // Dev replays receive only dev cases, so the caller passes the full-manifest hash computed by cli.mjs verify.
   const pinnedHash = datasetHashOverride ?? datasetHash(cases);
   return { datasetHash: pinnedHash, selectedHash: datasetHash(selected), lessonsHash: sha256Json(lessons), profile,
-    trials, split, metrics, failedLanes, rejectedMatches, allLanesFailedTrials, ...(split === 'dev' ? { runs } : {}) };
+    trials, split, metrics, failedLanes, rejectedMatches, allLanesFailedTrials, synthesisFailedTrials, ...(split === 'dev' ? { runs } : {}) };
 }
