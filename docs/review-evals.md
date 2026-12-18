@@ -6,6 +6,55 @@ diff-only reviewer. Production `/pr-review` also examines repository context
 and uses a different orchestration. Replay neither tests Hippocampus retrieval
 nor publishes comments.
 
+## Start here (the short version)
+
+Question answered: *if I teach the reviewer one lesson from an old bug, does it
+catch more bugs later?* Everything below is one loop:
+
+```text
+ old bug fixes in git            you check them by hand
+        |                               |
+        v                               v
+  discover  ------>  case.json  ---->  add  ---->  cases.json (frozen diffs)
+                                                       |
+                       +-------------------------------+
+                       v
+        run 1: no lessons  --> before.json --> tune --> misses
+                                                          |
+                         you write a lesson from a miss   |
+                                                          v
+        run 2: with lessons.json --> after.json --> compare (after minus before)
+```
+
+1. **Pick a repo** with a full Git clone and many small bug-fix commits.
+2. **Mine and check cases.** `discover` only suggests leads. A case is good only
+   if the diff itself introduces the bug. Moved or refactored old code is not a
+   case. Add 2 or more clean changes too, to measure noise.
+3. **Run the baseline** (`--split=dev`, no lessons). Each case and trial costs
+   5 to 6 Pi calls, plus a judge call when the reviewer found anything.
+4. **Read the misses** with `tune`. Check each one against its fix.
+5. **Write a lesson** only from a confirmed miss. A lesson needs a trigger, a
+   failure mode and a check. A case never receives its own lesson, so only
+   later cases can benefit.
+6. **Rerun with `--lessons`**, then `compare`. Compare only runs that used the
+   same cases, profile and trials.
+7. **Repeat on `--split=holdout`** once the lessons are frozen. Never tune on it.
+
+Things that bite:
+
+- Recall counts only P0 and P1 findings. A bug the reviewer reports as P2 is a
+  miss, so the lesson may need to be about severity.
+- With only a few cases one trial moves recall a lot. Treat small differences
+  as noise.
+- After changing `.dagger/modules/daggervals/review.go`, run
+  `dagger generate --go-sdk -y` and commit the regenerated bindings, or the
+  `review-evals` command will not exist.
+- Profiles whose model comes from a provider package (for example `bedrock`
+  with `litellm`) work; replay loads only that package. A profile name must be
+  one of the directories under `profiles/`.
+- An empty `agent.env` file is enough for the `bedrock` profile; credentials
+  come from the auth file you pass.
+
 ## Curate one repository per manifest
 
 Use a full Git checkout. Keep cases, lessons, credentials and reports in a
