@@ -614,6 +614,57 @@ func (r *Daggervals) RecomputeMetrics(cache []*File, tasksRepo *Directory) *File
 	}
 }
 
+// DaggervalsReviewEvalsOpts contains options for Daggervals.ReviewEvals
+type DaggervalsReviewEvalsOpts struct {
+	// Frozen review lessons for the comparison arm.
+	Lessons *File
+	// Independent trials per case.
+	//
+	// Default: 3
+	Trials int
+	// Dataset partition to evaluate.
+	//
+	// Default: "dev"
+	Split string
+	// SHA-256 of the full manifest from `cli.mjs verify`. Required for dev because dev runs omit holdout cases.
+	DatasetHash string
+}
+
+// ReviewEvals replays frozen review cases without connecting to live Hippocampus.
+func (r *Daggervals) ReviewEvals(auth *Secret, agentEnv *File, agentProfile string, cases *File, opts ...DaggervalsReviewEvalsOpts) *File {
+	assertNotNil("auth", auth)
+	assertNotNil("agentEnv", agentEnv)
+	assertNotNil("cases", cases)
+	q := r.query.Select("reviewEvals")
+	for i := len(opts) - 1; i >= 0; i-- {
+		// `lessons` optional argument
+		if !querybuilder.IsZeroValue(opts[i].Lessons) {
+			q = q.Arg("lessons", opts[i].Lessons)
+		}
+		// `trials` optional argument
+		if !querybuilder.IsZeroValue(opts[i].Trials) {
+			q = q.Arg("trials", opts[i].Trials)
+		}
+		// `split` optional argument
+		if !querybuilder.IsZeroValue(opts[i].Split) {
+			q = q.Arg("split", opts[i].Split)
+		}
+		// `datasetHash` optional argument
+		if !querybuilder.IsZeroValue(opts[i].DatasetHash) {
+			q = q.Arg("datasetHash", opts[i].DatasetHash)
+		}
+	}
+	q = q.Arg("auth", auth)
+	q = q.Arg("agentEnv", agentEnv)
+	q = q.Arg("agentProfile", agentProfile)
+	q = q.Arg("cases", cases)
+
+	return &File{
+		query:     q,
+		refetchID: r.refetchID,
+	}
+}
+
 func (r *Daggervals) Source() *Directory {
 	q := r.query.Select("source")
 

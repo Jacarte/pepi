@@ -35,6 +35,9 @@ type DaggervalsHelloOpts = core.DaggervalsHelloOpts
 // DaggervalsRecallInjectionOpts contains options for Daggervals.RecallInjection
 type DaggervalsRecallInjectionOpts = core.DaggervalsRecallInjectionOpts
 
+// DaggervalsReviewEvalsOpts contains options for Daggervals.ReviewEvals
+type DaggervalsReviewEvalsOpts = core.DaggervalsReviewEvalsOpts
+
 // DaggervalsTaskAgentFilesOpts contains options for Daggervals.TaskAgentFiles
 type DaggervalsTaskAgentFilesOpts = core.DaggervalsTaskAgentFilesOpts
 

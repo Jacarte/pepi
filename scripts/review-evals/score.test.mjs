@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { score, compare } from './score.mjs';
+import { sha256Json } from './dataset.mjs';
 
 const bug = { id: 'bug', split: 'dev', expected: [{ id: 'a' }, { id: 'b' }] };
 const clean = { id: 'clean', split: 'dev', expected: [] };
@@ -34,11 +35,35 @@ test('reject incomplete trials, invalid findings, and non-bijective matches', ()
   assert.throws(() => score([clean], [{ ...run(1), caseId: 'clean', matches: [], dismissed: [1, 1] }]));
 });
 
+const EMPTY = sha256Json([]);
+const LESSONS = sha256Json([{ sourceId: 'bug', text: 'lesson' }]);
+const OTHER_LESSONS = sha256Json([{ sourceId: 'bug', text: 'other' }]);
+const report = (metrics, lessonsHash = EMPTY, extra = {}) => ({ datasetHash: 'a'.repeat(64), selectedHash: 'b'.repeat(64),
+  lessonsHash, profile: 'codex', split: 'dev', trials: 1, failedLanes: 0, rejectedMatches: 0,
+  allLanesFailedTrials: 0, metrics, ...extra });
+
 test('compare reports only for paired trials of the same suite', () => {
-  const a = { datasetHash: 'abc', profile: 'codex', split: 'dev', trials: 1, metrics: score([bug], [run(1, 'P2')]) };
-  const b = { ...a, metrics: score([bug], [run(1)]) };
+  const a = report(score([bug], [run(1, 'P2')]));
+  const b = report(score([bug], [run(1)]));
   assert.deepEqual(compare(a, b).dev, { recall: 0.5, noise: null, importantNoise: null });
-  for (const key of ['datasetHash', 'profile', 'trials', 'split']) {
-    assert.throws(() => compare(a, { ...b, [key]: 'other' }), /incompatible/);
+  for (const key of ['datasetHash', 'selectedHash', 'profile', 'trials', 'split']) {
+    assert.throws(() => compare(a, { ...b, [key]: key === 'trials' ? 2 : 'other' }), /incompatible/);
   }
+});
+
+test('compare accepts the empty baseline against a lessons arm but not two different lesson sets', () => {
+  const metrics = score([bug], [run(1)]);
+  assert.doesNotThrow(() => compare(report(metrics), report(metrics, LESSONS)));
+  assert.doesNotThrow(() => compare(report(metrics, LESSONS), report(metrics, LESSONS)));
+  assert.throws(() => compare(report(metrics, LESSONS), report(metrics, OTHER_LESSONS)), /incompatible lessonsHash/);
+  assert.throws(() => compare(report(metrics, LESSONS), report(metrics)), /incompatible lessonsHash/);
+  assert.throws(() => compare(report(metrics, 'def'), report(metrics, LESSONS)), /incompatible lessonsHash/);
+});
+
+test('compare surfaces review counts and rejects trials where every lane failed', () => {
+  const metrics = score([bug], [run(1)]);
+  const result = compare(report(metrics, EMPTY, { failedLanes: 2, rejectedMatches: 1 }), report(metrics, LESSONS));
+  assert.deepEqual(result.failedLanes, { before: 2, after: 0 });
+  assert.deepEqual(result.rejectedMatches, { before: 1, after: 0 });
+  assert.throws(() => compare(report(metrics, EMPTY, { allLanesFailedTrials: 1 }), report(metrics)), /every reviewer lane failed/);
 });

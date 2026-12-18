@@ -6,6 +6,55 @@ diff-only reviewer. Production `/pr-review` also examines repository context
 and uses a different orchestration. Replay neither tests Hippocampus retrieval
 nor publishes comments.
 
+## Start here (the short version)
+
+Question answered: *if I teach the reviewer one lesson from an old bug, does it
+catch more bugs later?* Everything below is one loop:
+
+```text
+ old bug fixes in git            you check them by hand
+        |                               |
+        v                               v
+  discover  ------>  case.json  ---->  add  ---->  cases.json (frozen diffs)
+                                                       |
+                       +-------------------------------+
+                       v
+        run 1: no lessons  --> before.json --> tune --> misses
+                                                          |
+                         you write a lesson from a miss   |
+                                                          v
+        run 2: with lessons.json --> after.json --> compare (after minus before)
+```
+
+1. **Pick a repo** with a full Git clone and many small bug-fix commits.
+2. **Mine and check cases.** `discover` only suggests leads. A case is good only
+   if the diff itself introduces the bug. Moved or refactored old code is not a
+   case. Add 2 or more clean changes too, to measure noise.
+3. **Run the baseline** (`--split=dev`, no lessons). Each case and trial costs
+   5 to 6 Pi calls, plus a judge call when the reviewer found anything.
+4. **Read the misses** with `tune`. Check each one against its fix.
+5. **Write a lesson** only from a confirmed miss. A lesson needs a trigger, a
+   failure mode and a check. A case never receives its own lesson, so only
+   later cases can benefit.
+6. **Rerun with `--lessons`**, then `compare`. Compare only runs that used the
+   same cases, profile and trials.
+7. **Repeat on `--split=holdout`** once the lessons are frozen. Never tune on it.
+
+Things that bite:
+
+- Recall counts only P0 and P1 findings. A bug the reviewer reports as P2 is a
+  miss, so the lesson may need to be about severity.
+- With only a few cases one trial moves recall a lot. Treat small differences
+  as noise.
+- After changing `.dagger/modules/daggervals/review.go`, run
+  `dagger generate --go-sdk -y` and commit the regenerated bindings, or the
+  `review-evals` command will not exist.
+- Profiles whose model comes from a provider package (for example `bedrock`
+  with `litellm`) work; replay loads only that package. A profile name must be
+  one of the directories under `profiles/`.
+- An empty `agent.env` file is enough for the `bedrock` profile; credentials
+  come from the auth file you pass.
+
 ## Curate one repository per manifest
 
 Use a full Git checkout. Keep cases, lessons, credentials and reports in a
@@ -46,7 +95,13 @@ node scripts/review-evals/cli.mjs add "$HOME/src/project" "$HOME/review-evals/ca
 
 `add` freezes the diff and revisions. It computes each target's `priorFixes`
 from dev fixes that are ancestors of the target base. Keep this generated
-manifest intact. Replay trusts that ancestry information.
+manifest intact. Replay trusts that ancestry information, so verify it before
+every run. `verify` recomputes each pinned diff and `priorFixes` from Git and
+prints the full-manifest `datasetHash`:
+
+```bash
+node scripts/review-evals/cli.mjs verify "$HOME/src/project" "$HOME/review-evals/cases.json"
+```
 
 ## Compare a baseline with lessons
 
@@ -54,16 +109,33 @@ Use the same profile, model, Pepi revision, dataset and trial count in both
 runs. Obtain explicit approval before spending model credits. Each trial
 calls Pi five times for correctness, tests, maintainability, code-only and
 synthesis, then once more when both expected and reported findings exist.
-Pi runs without tools, extensions, live memory or GitHub access. The model
+Pi runs without tools, memory or GitHub access. It loads no extensions except
+the npm provider packages listed in the profile's `packages` (names starting
+with `pi-provider-`), passed with `-e` so the model provider resolves. The model
 provider receives diffs and eligible hints. Only the matching judge receives
 expected labels. Use data you can share with that provider.
+
+Regenerate the Dagger bindings after changing the daggervals module, and commit
+them with it. A stale `dagger.gen.go` hides new functions: `review-evals` was
+unknown until the bindings were regenerated.
+
+```bash
+DAGGER_NO_NAG=1 dagger generate --go-sdk -y
+```
 
 ```bash
 dagger call daggervals review-evals \
   --auth="file://$HOME/.pi/agent/auth.json" --agent-env="file://$HOME/review-evals/agent.env" \
   --agent-profile=codex --cases="$HOME/review-evals/cases.json" --trials=3 --split=dev \
+  --dataset-hash=<datasetHash from verify> \
   export --path="$HOME/review-evals/before.json"
 ```
+
+For `--split=dev` the function copies only dev cases into the container, so
+holdout diffs and labels never leave the host. Because the container cannot
+see the full manifest, pass the `datasetHash` printed by `verify` so reports
+from both arms still pin the whole curated set. `--split=holdout` takes no
+`--dataset-hash` and copies the full manifest.
 
 ```bash
 node scripts/review-evals/cli.mjs tune "$HOME/review-evals/before.json"
@@ -90,6 +162,21 @@ before `export` and change the export filename to `after.json`.
 ```bash
 node scripts/review-evals/cli.mjs compare "$HOME/review-evals/before.json" "$HOME/review-evals/after.json"
 ```
+
+`compare` requires equal `datasetHash`, `selectedHash` (the hash of the split's
+cases), profile, trials and split. `lessonsHash` must be a valid digest on both
+reports. A baseline without frozen lessons records the hash of an empty lesson
+list; the lessons arm may then differ from it, but two lessons arms must match.
+`compare` prints `failedLanes` and `rejectedMatches` for each report and fails if
+any trial had every reviewer lane fail.
+
+Each trial records `failedLanes`, the reviewer lanes whose output had an
+unanchored or malformed finding. Such a lane contributes no candidates, but the
+run continues. The report totals these as `failedLanes`; check that count before
+reading recall. Synthesis and non-JSON output still abort the run. A
+judge match counts only when its finding is in the labelled file and within
+ten lines of the expected line. Other proposed matches are dropped and counted
+as `rejectedMatches`.
 
 Read the selected split's deltas as after minus before. Recall is the fraction
 of known defects matched at P0 or P1 in a strict majority of trials (two of

@@ -35,12 +35,19 @@ test('curation rechecks pins and updates eligibility even when added out of orde
   add(clean);
   add({ id: 'bad', base, head, fix, expected: [{ id: 'a', file: 'file', line: 1, description: 'typo' }] });
   assert.deepEqual(cases().map(c => c.priorFixes), [[fix], []]);
+  assert.deepEqual(run('verify', '.', 'cases.json'), { verified: 2, datasetHash: run('verify', '.', 'cases.json').datasetHash });
+  const forged = cases();
+  forged[0].priorFixes = [base];
+  save('forged.json', forged);
+  assert.throws(() => execFileSync(process.execPath, [cli, 'verify', '.', 'forged.json'], { cwd, stdio: 'pipe' }),
+    error => /priorFixes changed for later/.test(error.stderr));
   assert.throws(() => add({ ...clean, id: 'dup' }), /Duplicate case head/);
   assert.throws(() => add({ ...clean, base, head: fix }), /Duplicate case id/);
   const tampered = cases();
   tampered[0].diff = tampered[0].diff.replace('+later', '+fabricated');
   save('cases.json', tampered);
   assert.throws(() => add(clean), /Pinned diff changed/);
+  assert.throws(() => run('verify', '.', 'cases.json'), /Pinned diff changed/);
   assert.deepEqual(cases(), tampered);
   save('report', { split: 'holdout', metrics: { dev: { misses: [] } } });
   assert.throws(() => run('tune', 'report'), /requires a dev report/);
