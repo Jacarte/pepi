@@ -190,15 +190,19 @@ node scripts/review-evals/cli.mjs compare "$HOME/review-evals/before.json" "$HOM
 cases), profile, trials and split. `lessonsHash` must be a valid digest on both
 reports. A baseline without frozen lessons records the hash of an empty lesson
 list; the lessons arm may then differ from it, but two lessons arms must match.
-`compare` prints `failedLanes` and `rejectedMatches` for each report and fails if
-any trial had every reviewer lane fail.
+`compare` prints `failedLanes`, `rejectedMatches` and `synthesisFailedTrials` for each
+report and fails if any trial had every reviewer lane fail.
 
 Each trial records `failedLanes`, the reviewer lanes whose output had an
 unanchored or malformed finding. Such a lane contributes no candidates, but the
 run continues. The report totals these as `failedLanes`; check that count before
-reading recall. Synthesis and non-JSON output still abort the run. A
-judge match counts only when its finding is in the labelled file and within
-ten lines of the expected line. Other proposed matches are dropped and counted
+reading recall. An unanchored synthesis finding is recorded as
+`synthesisFailed` with no findings, so that trial is a miss and the judge is not
+called; the report totals these as `synthesisFailedTrials`. A failed synthesis
+records no findings, so on a clean control it lowers noise. Check that
+`synthesisFailedTrials` is similar in both arms before reading noise as well as
+recall. Non-JSON output still aborts the run. A judge match counts only when its
+finding is in the labelled file and within ten lines of the expected line. Other proposed matches are dropped and counted
 as `rejectedMatches`.
 
 Read the selected split's deltas as after minus before. Recall is the fraction

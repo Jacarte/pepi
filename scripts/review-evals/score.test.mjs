@@ -67,3 +67,19 @@ test('compare surfaces review counts and rejects trials where every lane failed'
   assert.deepEqual(result.rejectedMatches, { before: 1, after: 0 });
   assert.throws(() => compare(report(metrics, EMPTY, { allLanesFailedTrials: 1 }), report(metrics)), /every reviewer lane failed/);
 });
+
+test('compare reports synthesisFailedTrials and treats old reports without it as zero', () => {
+  const metrics = score([bug], [run(1)]);
+  const counted = compare(report(metrics, EMPTY, { synthesisFailedTrials: 2 }), report(metrics, LESSONS));
+  assert.deepEqual(counted.synthesisFailedTrials, { before: 2, after: 0 });
+  const old = compare(report(metrics), report(metrics, LESSONS, { synthesisFailedTrials: 1 }));
+  assert.deepEqual(old.synthesisFailedTrials, { before: 0, after: 1 });
+});
+
+test('compare rejects invalid synthesisFailedTrials values', () => {
+  const metrics = score([bug], [run(1)]);
+  for (const value of [-1, 'x']) {
+    assert.throws(() => compare(report(metrics, EMPTY, { synthesisFailedTrials: value }), report(metrics)), /invalid synthesisFailedTrials/);
+    assert.throws(() => compare(report(metrics), report(metrics, LESSONS, { synthesisFailedTrials: value })), /invalid synthesisFailedTrials/);
+  }
+});

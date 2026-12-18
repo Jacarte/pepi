@@ -89,7 +89,10 @@ function reviewHealth(report) {
   assert(Number.isSafeInteger(report.failedLanes) && report.failedLanes >= 0 &&
     Number.isSafeInteger(report.rejectedMatches) && report.rejectedMatches >= 0, 'missing review counts');
   assert(report.allLanesFailedTrials === 0, 'trial with every reviewer lane failed');
-  return { failedLanes: report.failedLanes, rejectedMatches: report.rejectedMatches };
+  // Reports written before synthesisFailedTrials existed have no count, so an absent field means zero.
+  const synthesisFailedTrials = report.synthesisFailedTrials ?? 0;
+  assert(Number.isSafeInteger(synthesisFailedTrials) && synthesisFailedTrials >= 0, 'invalid synthesisFailedTrials');
+  return { failedLanes: report.failedLanes, rejectedMatches: report.rejectedMatches, synthesisFailedTrials };
 }
 
 export function compare(before, after) {
@@ -118,5 +121,6 @@ export function compare(before, after) {
   const beforeHealth = reviewHealth(before), afterHealth = reviewHealth(after);
   return { dev: delta('dev'), holdout: delta('holdout'),
     failedLanes: { before: beforeHealth.failedLanes, after: afterHealth.failedLanes },
-    rejectedMatches: { before: beforeHealth.rejectedMatches, after: afterHealth.rejectedMatches } };
+    rejectedMatches: { before: beforeHealth.rejectedMatches, after: afterHealth.rejectedMatches },
+    synthesisFailedTrials: { before: beforeHealth.synthesisFailedTrials, after: afterHealth.synthesisFailedTrials } };
 }

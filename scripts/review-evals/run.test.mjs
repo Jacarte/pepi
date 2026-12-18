@@ -40,7 +40,6 @@ test('reject invalid sources and broken responses instead of recording a miss', 
   await assert.rejects(run([bug, { ...later, head: bug.head }], options), /Duplicate case head/);
   await assert.rejects(run([later], { ...options, split: 'holdout', lessons: [{ sourceId: later.id, text: 'bad' }] }), /source/);
   await assert.rejects(run([bug], { ...options, invoke: () => 'oops' }), /Invalid JSON/);
-  await assert.rejects(run([bug], { ...options, invoke: () => JSON.stringify({ findings: [{ ...finding, line: 2 }] }) }), /unanchored/);
 });
 
 test('Pi entry point uses isolated calls, reviewer settings and stdin', t => {
@@ -171,4 +170,25 @@ test('a reply wrapped in one Markdown code fence is accepted', async () => {
   const report = await run([bug], { ...options, lessons: [], invoke });
   assert.equal(report.split, 'dev');
   await assert.rejects(run([bug], { ...options, lessons: [], invoke: () => 'text ```json\n{}\n``` more' }), /Invalid JSON/);
+});
+
+test('an unanchored synthesis finding is recorded as a failed synthesis and the run continues', async () => {
+  const prompts = [];
+  const report = await run([bug], { ...options, trials: 2, invoke(prompt) {
+    prompts.push(prompt);
+    if (prompt.includes('Review lane: synthesis.')) return JSON.stringify({ findings: [{ ...finding, line: 9 }] });
+    return JSON.stringify({ findings: [finding] });
+  } });
+  assert.equal(report.runs.length, 2);
+  assert.deepEqual(report.runs.map(r => [r.trial, r.synthesisFailed, r.findings]), [[1, true, []], [2, true, []]]);
+  assert.equal(report.synthesisFailedTrials, 2);
+  assert.equal(report.metrics.dev.caught, 0);
+  assert.equal(prompts.some(p => p.startsWith('Match')), false);
+});
+
+test('non-JSON synthesis output still aborts the run', async () => {
+  await assert.rejects(run([bug], { ...options, invoke(prompt) {
+    if (prompt.includes('Review lane: synthesis.')) return 'oops';
+    return JSON.stringify({ findings: [finding] });
+  } }), /Invalid JSON/);
 });
