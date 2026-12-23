@@ -428,6 +428,12 @@ no result is never 0. gremlins v0.8.0 has no sampling flag, so the mutants are n
 100-mutant sample. A big workspace may hit the cap, and an interrupted gremlins run writes no
 counts, so the result is `timeout` without a score. Per-mutant runs are the known follow-up.
 
+`legacy-monolith` asks for tests in its prompt (tasks repo PR #11), so its mutation score measures
+the agent's own tests. Before that the agent wrote none and the score (about 0.80) measured the
+repo's existing tests. With the paragraph: 12 test files, 525-854 test lines, score 0.963-0.975, still 13/13
+milestones (n=7 runs, setup `plain`). The tests do not affect `valid` because `restore_seed_tests: true`
+removes the agent's test files before grading.
+
 Recompute without rerunning the agent: `RecomputeMetrics` rebuilds each cached run's
 workspace from its FinalDiff applied to `tasks/<name>/seed` of a tasks checkout, then
 computes the verbosity metrics. It does not recompute the mutation score. A run whose seed
