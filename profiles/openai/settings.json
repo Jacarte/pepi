@@ -3,7 +3,6 @@
   "theme": "dark",
   "packages": [
     "npm:pi-subagents@0.78.0",
-    "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:pi-ketch",
     "npm:@dietrichgebert/ponytail",
