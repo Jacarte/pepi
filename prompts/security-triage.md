@@ -38,8 +38,9 @@ fields. Otherwise reproduce its service recipe:
 
 1. Validate: `Nucleus_list_services` with `team=<owner>` when known (retry without `team` if missing).
    Service absent → show up to 5 close matches and stop.
-2. Fetch in one `mcpScript` batch (each result is `{ ok, data }`: read `data.structuredContent`, else the text in
-   `data.content`). On timeout, truncation or an unknown tool path, make the same calls one by one with `mcp({ tool, args })`:
+2. Fetch in one `codemode` batch calling the built-in MCP tools as `tools.mcp__Nucleus__<tool>` (confirm the exact
+   names with `api({ query: "Nucleus" })`; results may be text, so parse JSON when needed). On timeout, truncation or an
+   unknown tool name, make the same calls one by one as direct `mcp__Nucleus__<tool>` tool calls:
 
 ```js
 const s = { service: "<svc>" };
@@ -48,7 +49,7 @@ const calls = [["metrics", "Nucleus_get_asset_group_metrics", s],
   ["high", "Nucleus_search_findings", { ...s, finding_severity: "High" }],
   ["exploitable", "Nucleus_search_findings", { ...s, finding_exploitable: "Yes" }],
   ["trend", "Nucleus_get_finding_trend", s], ["assets", "Nucleus_list_service_assets", s]];
-const out = await Promise.all(calls.map(([, tool, a]) => tools.call(tool, a)));
+const out = await Promise.all(calls.map(([, tool, a]) => tools[`mcp__Nucleus__${tool}`](a)));
 return Object.fromEntries(calls.map(([k], i) => [k, out[i]]));
 ```
 
