@@ -4,7 +4,6 @@
   "packages": [
     "npm:pi-provider-litellm",
     "npm:pi-web-access",
-    "npm:pi-mcp-adapter",
     "npm:@vndv/pi-codegraph",
     "npm:@dietrichgebert/ponytail",
     "npm:pi-ketch",
